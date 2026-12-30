@@ -74,6 +74,10 @@ func runMCP(noDashboard bool) error {
 	manager := NewBrowserManager()
 	defer manager.Close()
 	dashboard := newDashboardLauncher(noDashboard)
+	return newMCPServer(manager, dashboard).Run(context.Background(), &mcp.StdioTransport{})
+}
+
+func newMCPServer(manager *BrowserManager, dashboard *dashboardLauncher) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "eleme-agent",
 		Version: version,
@@ -418,7 +422,8 @@ func runMCP(noDashboard bool) error {
 		return textToolResult(tracker), nil, nil
 	})
 
-	return server.Run(context.Background(), &mcp.StdioTransport{})
+	registerShopping(server, manager)
+	return server
 }
 
 func textToolResult(value any) *mcp.CallToolResult {

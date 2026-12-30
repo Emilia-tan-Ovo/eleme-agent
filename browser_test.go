@@ -29,15 +29,17 @@ var chromeSlots = make(chan struct{}, 3)
 const fakeRoot = "/h5.ele.me/minisite/pages"
 
 type fakeSite struct {
-	server *httptest.Server
-	mu     sync.Mutex
-	pages  map[string]string
+	server   *httptest.Server
+	mu       sync.Mutex
+	pages    map[string]string
+	requests int
 }
 
 func newFakeSite(t *testing.T) *fakeSite {
 	site := &fakeSite{pages: map[string]string{"/index/index": "<div>首页 推荐商家</div>"}}
 	site.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		site.mu.Lock()
+		site.requests++
 		body, ok := site.pages[strings.TrimPrefix(r.URL.Path, fakeRoot)]
 		site.mu.Unlock()
 		if !ok {
@@ -58,6 +60,12 @@ func (s *fakeSite) set(path, body string) {
 }
 
 func (s *fakeSite) url(path string) string { return s.server.URL + fakeRoot + path }
+
+func (s *fakeSite) requestCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.requests
+}
 
 func fakeManager(site *fakeSite, dir string) *BrowserManager {
 	b := NewBrowserManager()

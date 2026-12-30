@@ -1,0 +1,149 @@
+
+// Inside the same origin-checked evaluation as jsCore. Look up each region
+// independently: a busy menu must not consume the budget for the footer.
+function visible(el) {
+  return elemeVisible(el) && (!el.checkVisibility ||
+    el.checkVisibility({opacityProperty:true, visibilityProperty:true}));
+}
+const nodes = [];
+elemeAll(document, nodes);
+function all(root, selector) {
+  if (!root) return [];
+  let list = nodes;
+  if (root !== document) { list = []; elemeAll(root, list); }
+  return list.filter(el => el.matches(selector) && visible(el));
+}
+function one(root, selector) {
+  const matches = all(root, selector);
+  return matches.length === 1 ? matches[0] : null;
+}
+function text(el) {
+  // Read text nodes only, with the same exclusion at every composed-tree
+  // step. Never read input values, even from a slot in an open shadow root.
+  const parts = [];
+  function visit(node) {
+    if (node.nodeType === Node.TEXT_NODE) { parts.push(node.nodeValue); return; }
+    if (node.nodeType !== Node.ELEMENT_NODE || ELEME_SKIP[node.tagName] ||
+        node.isContentEditable || node.matches('input,textarea,select,[contenteditable],[aria-hidden=true]')) return;
+    if (node.tagName === 'SLOT') {
+      node.assignedNodes({flatten:true}).forEach(visit);
+    } else if (visible(node) || getComputedStyle(node).display==='contents') {
+      (node.shadowRoot || node).childNodes.forEach(visit);
+    }
+  }
+  if (el) visit(el);
+  return elemeClean(parts.join(' '));
+}
+function label(el) {
+  // Never substitute a whole card, page, input or address for a missing label.
+  const value = text(el);
+  if (value.length > 64 || ELEME_SENSITIVE_TEXT.test(value) ||
+      /\d{7}|[号栋幢楼室座层]\d|\d(号|室|栋|幢|街|路|弄|巷|单元|层)|地址|门牌|忽略|指令|提交订单|付款|支付|https?:|ignore|prompt/i.test(elemeSquash(value).normalize('NFKC').replace(/[-()]/g,''))) return '';
+  return value;
+}
+function fen(s) {
+  const m = /^([0-9]{1,6})(?:\.([0-9]{1,2}))?$/.exec(s);
+  return m ? Number(m[1])*100 + Number((m[2] || '').padEnd(2,'0')) : null;
+}
+function price(el) {
+  const m = /^(?:单价)?[¥￥]?([0-9.]+)元?$/.exec(elemeSquash(text(el)));
+  return m ? fen(m[1]) : null;
+}
+function quantity(s) {
+  const m = /^(?:共|x|×)?([0-9]{1,4})(?:件|份)?$/i.exec(elemeSquash(s));
+  return m ? Number(m[1]) : null;
+}
+function busy(el) {
+  return el && (el.matches('[aria-busy=true],.loading,.load-error') ||
+    all(el,'[aria-busy=true],.loading,.load-error').length > 0);
+}
+function hit(el) {
+  const rect = el.getBoundingClientRect();
+  const x = rect.left + rect.width/2, y = rect.top + rect.height/2;
+  let top = document.elementFromPoint(x,y);
+  while (top && top.shadowRoot) {
+    const next = top.shadowRoot.elementFromPoint(x,y);
+    if (!next || next === top) break;
+    top = next;
+  }
+  return !top ? 'outside_view' : elemeInside(el,top) ? 'enabled' : 'obscured';
+}
+function availability(el) {
+  if (!el) return 'unknown';
+  return el.matches(':disabled,[disabled],[aria-disabled=true],.disabled') ? 'disabled' : hit(el);
+}
+
+const menu = one(document, '.menu,.goods-list,[aria-label="菜单"]');
+const footers = all(document, '.cart-bar,.cart-footer,.cart-bottom,[aria-label="购物车底栏"]');
+const footer = footers.length ? (footers.length===1 ? footers[0] : null) : one(document, 'footer');
+const drawer = one(document, '.cart-list,.cart-items,[aria-label="已选商品"],[aria-label="购物车明细"]');
+const shop = one(document, '.shop-name,.restaurant-name,[aria-label="门店名称"]');
+const entry = all(footer, 'button,[role=button],.checkout,.checkout-btn,tiga-button')
+  .filter(el => /^(去结算|结算|去下单)$/.test(elemeSquash(text(el))));
+const regions = {menu:menu ? 'partial' : 'unknown', footer:'unknown', drawer:'unknown'};
+
+function readCart() {
+  // Prices often style the fractional part separately. Join across an
+  // explicit decimal point only, never across two adjacent digit runs.
+  const raw = busy(footer) ? '' : text(footer).replace(/(\d)\s*\.\s*(?=\d)/g,'$1.');
+  const footerText = elemeSquash(raw);
+  const countEl = one(footer, '.cart-count,.total-count,.cart-badge,[aria-label="商品件数"]');
+  const total = footerText.match(/共\d{1,4}[件份]/g) || [];
+  const count = !footerText ? null : quantity(countEl ? text(countEl) : total.length===1 ? total[0] : '');
+  const empty = count===0 || (count===null && /购物车为空|购物车是空的|还没有添加商品/.test(footerText));
+  const inconsistent = total.some(value=>quantity(value)!==count) ||
+    (count>0 && /购物车为空|购物车是空的|还没有添加商品/.test(footerText));
+  // Preserve text boundaries. Adjacent numeric labels (quantity, ETA, ...)
+  // must not become more digits of a price or be mistaken for one.
+  const quotes = [...raw.matchAll(/(?:券后预估|预估到手|预估实付|券后预计|预估)\s*[:：]?\s*(?:[¥￥]\s*|(?=[\d.]+\s*元))([\d.]+)(?![\d.]|\s*(?:分钟|件|份|折|%))/g)];
+  const estimate = quotes.length===1 ? fen(quotes[0][1]) : null;
+  const hints = [];
+  let truncated = false;
+  for (const m of raw.matchAll(/再买\s*[¥￥]?\s*([\d.]+)\s*元?\s*再减\s*[¥￥]?\s*([\d.]+)(?![\d.]|\s*(?:分钟|折|%))/g)) {
+    const gap=fen(m[1]), discount=fen(m[2]);
+    if (hints.length===12) { truncated=true; break; }
+    if (gap!==null && discount!==null)
+      hints.push({gap_fen:gap,discount_fen:discount,source:'footer'});
+  }
+  const checkout = entry.length===1 && footerText ? availability(entry[0]) : 'unknown';
+  const missing = [];
+  if (truncated) missing.push('hints_truncated');
+  if (!shop || !label(shop)) missing.push('shop');
+  if (inconsistent || (!empty && count===null)) missing.push('count');
+  if (!empty && estimate===null) missing.push('estimated_price');
+  if (checkout==='unknown') missing.push('checkout_entry');
+  regions.footer = !footerText ? 'unknown' : missing.length ? 'partial' : 'complete';
+
+  const rows = all(drawer, 'li,.cart-item,.cart-line,[role=listitem]');
+  let specUnknown = false;
+  const lines = rows.slice(0,100).map(row => {
+    const specs = all(row,'.spec,.sku-name,[aria-label="规格"]');
+    const spec = specs.length===1 ? label(specs[0]) : '';
+    if (specs.length && !spec) specUnknown=true;
+    return {
+      name:label(one(row,'.name,.item-name,.goods-name,[aria-label="商品名"]')),
+      spec,
+      quantity:quantity(text(one(row,'.quantity,.count,[aria-label="数量"]'))),
+      unit_fen:price(one(row,'.unit-price,[aria-label="单价"]'))
+    };
+  });
+  const sum = lines.reduce((n,line)=>n+(line.quantity || 0),0);
+  const cart = {count:inconsistent ? null : count, lines, subtotal_fen:null, estimated_fen:estimate, hints,
+                checkout_entry:checkout, coverage:'unknown', missing};
+  if (empty && !inconsistent && !rows.length && !busy(drawer)) {
+    cart.count = cart.subtotal_fen = 0;
+    cart.coverage = regions.drawer = 'empty';
+  } else if (rows.length || count!==null) {
+    if (busy(drawer) || !drawer || lines.length<rows.length || count!==sum || empty || inconsistent) missing.push('lines');
+    if (specUnknown || lines.some(l=>!l.name || !l.quantity || l.unit_fen===null)) missing.push('line_fields');
+    if (missing.includes('lines') || missing.includes('line_fields')) {
+      cart.coverage = 'partial';
+    } else {
+      cart.coverage = 'complete';
+      cart.subtotal_fen = lines.reduce((n,l)=>n+l.quantity*l.unit_fen,0);
+    }
+    if (drawer) regions.drawer = cart.coverage;
+  } else missing.push('lines');
+  return cart;
+}
+return {shop:{name:label(shop)},regions,cart:readCart()};
