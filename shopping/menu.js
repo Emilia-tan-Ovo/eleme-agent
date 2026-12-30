@@ -66,10 +66,13 @@ function readDish(row) {
   const sold=row.matches('.sold-out') || all(row,'.sold-out').some(el=>!fields.some(f=>elemeInside(f,el)));
   const availability=sold ? 'sold_out' : row.matches('[disabled],.disabled,[aria-disabled=true],.unavailable') ?
     'unavailable' : add.length===1 ? stock(add[0]) : 'unknown';
-  const eligibility=label(one(row,'.eligibility'));
+  const scope=one(row,'.eligibility');
+  const eligibility=scope && !cancelledAmount(scope) ? label(scope) : '';
+  const conflicts=pricingElements(row,'.exclusion,.conflict');
+  const exclusion=conflicts.length===1 ? label(conflicts[0]) : '';
   const eligible=eligibility==='计入满减' ? true : eligibility==='不计入满减' ? false : null;
   return {key:identity(row,'data-sku-id'),name,spec,category,availability,groups,eligible,
-    exclusion:label(one(row,'.exclusion,.conflict')),addon:!!addons && elemeInside(addons,row),
+    exclusion:conflicts.length ? exclusion || 'unverified' : '',addon:!!addons && elemeInside(addons,row),
     unit_fen:price(amount),minimum_fen:from ? fen(from[1]) : null,limit:limit ? Number(limit[1]) : null,
     incomplete:fields.length>12 || busy(row) || specs.length>1 || all(row,menuRowSelector).length>0 ||
       (limitLabels.length>0 && !limit) ||

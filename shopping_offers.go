@@ -100,11 +100,18 @@ func (s *shopping) offers(ctx context.Context, withAddons bool) (offerPage, cata
 		for _, d := range list.Items {
 			item := d.menuItem
 			item.Groups = nil
+			sku := s.token("sku", page.Shop.Ref, d.Key)
+			for _, row := range page.Cart.Lines {
+				if sku == row.sku && item.Ref != row.Ref {
+					item.Incomplete = true // do not evade a limit via a different spec label
+				}
+			}
 			b.Items = append(b.Items, item)
 		}
 		if page.Cart.Estimated != nil {
 			b.QuoteRef = s.token("estimated", page.Snapshot, page.Version)
 			out.QuoteRef = b.QuoteRef
+			s.recordQuote(s.estimate(b))
 		}
 		s.bases[page.Snapshot] = b
 	}

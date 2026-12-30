@@ -44,3 +44,18 @@
 `eleme_promotions {}` 返回当前车、预估报价 `quote_ref`、`snapshot` 和可见 `offers`。`source` 区分底栏动态提示、店头标签、活动和券；`mode` 区分外送、自取和未知。`gap_fen` 是还差多少，不等于 `threshold_fen`；看见券不代表已经选用。`TestShoppingOffers` 的 3990 分购物车同时提示差 10 减 700、差 810 减 1000，另有自取活动。不能用商品小计倒推出平台计价基数，不能把多档、划线价和红包重复相减。页面未披露完整适用范围或有效期时只给部分证据。
 
 `eleme_addons {"page_size":2}` 使用与菜单相同的当前页面分页规则，同时带回当前优惠与报价引用。例：88 分、限一份、明确计入满减；200 分同类品资格未知；不可与红包叠加的候选另列 `exclusion`。原车或规则变化后应重读。列表未展开时 `coverage:"unknown"`，不会点“一键凑”。若只有已加载的一部分，`partial` 不等于全部候选。`TestShoppingAddonUpdate` 验证先拒绝超限，再经 `cart_update` 只加指定的一份。
+
+## 离线试算和对比
+
+传同一次 `eleme_addons` 的 `snapshot`、候选商品和底栏提示引用。例如：
+
+```json
+{"snapshot":"snapshot_…","candidates":[{"changes":[{"item_ref":"item_…","delta":1}],"offer_refs":["offer_rule_…"],"packaging_delta_fen":0,"other_unchanged":true}],"constraints":{"budget_fen":1600}}
+```
+
+- `eleme_simulate` 的 `delta` 是增减件数。以上显式假设包装不变，配送、现有优惠、资格与有效期等其他条件也不变；仅当商品明确计入满减，才试算指定的一条额外底栏优惠。`TestShoppingSimulateOffline` 断开浏览器后得到 `2190 + 88 − 700 = 1578` 分，加收 100 分包装则为 1678。结果是 `simulated`，不是应付；没提供假设、超限、互斥或资格不明时 `amount_fen:null` 并列原因。减购不能同时试用新优惠。快照超过 15 分钟、跨上海自然日或不在最近 32 次观察中时需重读。
+- 可传 `constraints.groups:[{"item_refs":["item_…","item_…"],"max_quantity":1}]` 限定一组商品的合计件数。`budget_delta_fen` 正数表示超出指定预算，不隐藏超支或失败项。
+- `eleme_compare {"quote_refs":["estimated_…","simulation_…"],"budget_fen":1600}` 按输入顺序保留每组商品和来源，`versus_first` 比较与第一组的金额差、商品与数量是否相同、条件是否可比。差值本身不能证明变价原因。最近 640 份报价仅作会话内的历史证据，不能代替当前核价。
+- 还可传 `provided:[{"shop_key":"s1","item_key":"a1","unit_fen":1200,"fees_fen":300}]` 比较调用方提供的单品方案，用匿名短键；费用未知就省略，总价留空。`TestShoppingCompareProvided` 在不打开浏览器的情况下处理 30 店、600 项。两工具一次最多 600 个输入方案，按原顺序每页 30 项，原参数配 `offset` 接续；`max_candidates` 限制实际检查数量（试算时这两项放 `constraints` 内）。`exhaustive` 仅指是否检查完传入候选，不枚举全店、不排名。
+
+底栏出现划线、过期等冲突时放弃该栏的金额试算（`pricing_conflict`），不从残缺数字拼出新报价；多条或不可读的互斥条件不能当作没有限制。

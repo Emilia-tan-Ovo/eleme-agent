@@ -17,7 +17,8 @@ function one(root, selector) {
   const matches = all(root, selector);
   return matches.length === 1 ? matches[0] : null;
 }
-function text(el) {
+function text(el) { return renderedText(el); }
+function renderedText(el, inspect) {
   // Read text nodes only, with the same exclusion at every composed-tree
   // step. Never read input values, even from a slot in an open shadow root.
   const parts = [];
@@ -26,13 +27,22 @@ function text(el) {
     if (node.nodeType !== Node.ELEMENT_NODE || ELEME_SKIP[node.tagName] ||
         node.isContentEditable || node.matches('input,textarea,select,[contenteditable],[aria-hidden=true]')) return;
     if (node.tagName === 'SLOT') {
+      if (inspect) inspect(node);
       node.assignedNodes({flatten:true}).forEach(visit);
     } else if (visible(node) || getComputedStyle(node).display==='contents') {
+      if (inspect) inspect(node);
       (node.shadowRoot || node).childNodes.forEach(visit);
     }
   }
   if (el) visit(el);
   return elemeClean(parts.join(' '));
+}
+// The physical subtree alone misses light-DOM content assigned to a
+// slot. Monetary qualifiers must cover every node used for its text.
+function pricingElements(el, selector) {
+  const found=new Set(all(el,selector));
+  renderedText(el,node=>{if(node!==el && node.matches(selector))found.add(node);});
+  return [...found];
 }
 function label(el) {
   // Never substitute a whole card, page, input or address for a missing label.
@@ -45,9 +55,16 @@ function fen(s) {
   const m = /^([0-9]{1,6})(?:\.([0-9]{1,2}))?$/.exec(s);
   return m ? Number(m[1])*100 + Number((m[2] || '').padEnd(2,'0')) : null;
 }
+function struck(el) {
+  return el.matches('del,s,.original-price,.expired,.invalid-price') ||
+    getComputedStyle(el).textDecorationLine.includes('line-through');
+}
+function cancelledAmount(el) {
+  for (let n=el;n;n=elemeParent(n)) if (struck(n)) return true;
+  return pricingElements(el,'*').some(struck);
+}
 function amountText(el) {
-  if (!el || el.matches('del,s,.original-price') || all(el,'del,s,.original-price').length ||
-      getComputedStyle(el).textDecorationLine.includes('line-through')) return '';
+  if (!el || cancelledAmount(el)) return '';
   return text(el).replace(/(\d)\s*\.\s*(?=\d)/g,'$1.');
 }
 function price(el) {
@@ -107,11 +124,15 @@ function readCart() {
     (count>0 && /购物车为空|购物车是空的|还没有添加商品/.test(footerText));
   // Preserve text boundaries. Adjacent numeric labels (quantity, ETA, ...)
   // must not become more digits of a price or be mistaken for one.
-  const quotes = [...raw.matchAll(/(?:券后预估|预估到手|预估实付|券后预计|预估)\s*[:：]?\s*(?:[¥￥]\s*|(?=[\d.]+\s*元))([\d.]+)(?![\d.]|\s*(?:分钟|件|份|折|%))/g)];
+  // Never remove just the struck digits: the remainder could itself
+  // resemble a valid (but cheaper) price or a different threshold.
+  const conflicted=!!footer && (cancelledAmount(footer) || /过期|失效|作废|已结束|未生效|已取消/.test(footerText));
+  const pricing=conflicted ? '' : raw;
+  const quotes = [...pricing.matchAll(/(?:券后预估|预估到手|预估实付|券后预计|预估)\s*[:：]?\s*(?:[¥￥]\s*|(?=[\d.]+\s*元))([\d.]+)(?![\d.]|\s*(?:分钟|件|份|折|%))/g)];
   const estimate = quotes.length===1 ? fen(quotes[0][1]) : null;
   const hints = [];
   let truncated = false;
-  for (const m of raw.matchAll(/再买\s*[¥￥]?\s*([\d.]+)\s*元?\s*再减\s*[¥￥]?\s*([\d.]+)(?![\d.]|\s*(?:分钟|折|%))/g)) {
+  for (const m of pricing.matchAll(/再买\s*[¥￥]?\s*([\d.]+)\s*元?\s*再减\s*[¥￥]?\s*([\d.]+)(?![\d.]|\s*(?:分钟|折|%))/g)) {
     const gap=fen(m[1]), discount=fen(m[2]);
     if (hints.length===12) { truncated=true; break; }
     if (gap!==null && discount!==null) {
@@ -126,6 +147,7 @@ function readCart() {
   }
   const checkout = entry.length===1 && footerText ? availability(entry[0]) : 'unknown';
   const missing = [];
+  if (conflicted) missing.push('pricing_conflict');
   if (truncated) missing.push('hints_truncated');
   if (!shop || !label(shop)) missing.push('shop');
   if (inconsistent || (!empty && count===null)) missing.push('count');
