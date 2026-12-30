@@ -18,14 +18,15 @@ function one(root, selector) {
   return matches.length === 1 ? matches[0] : null;
 }
 function text(el) { return renderedText(el); }
-function renderedText(el, inspect) {
+function renderedText(el, inspect, {exclude, visual=false}={}) {
   // Read text nodes only, with the same exclusion at every composed-tree
   // step. Never read input values, even from a slot in an open shadow root.
   const parts = [];
   function visit(node) {
     if (node.nodeType === Node.TEXT_NODE) { parts.push(node.nodeValue); return; }
-    if (node.nodeType !== Node.ELEMENT_NODE || ELEME_SKIP[node.tagName] ||
-        node.isContentEditable || node.matches('input,textarea,select,[contenteditable],[aria-hidden=true]')) return;
+    if (node.nodeType !== Node.ELEMENT_NODE || ELEME_SKIP[node.tagName] || (exclude && exclude(node)) ||
+        node.isContentEditable || node.matches('input,textarea,select,[contenteditable]') ||
+        (!visual && node.matches('[aria-hidden=true]'))) return;
     if (node.tagName === 'SLOT') {
       if (inspect) inspect(node);
       node.assignedNodes({flatten:true}).forEach(visit);
@@ -98,6 +99,13 @@ function availability(el) {
 // in the document. Do not infer what those external labels authorize.
 function linkedAction(el) {
   return !!el.labels?.length || el.matches('[aria-labelledby],[aria-describedby],[aria-details],[aria-description],[aria-braillelabel],[aria-actions],[aria-haspopup]');
+}
+// aria-hidden is not visually hidden. A shorter accessible label must
+// never authorize a longer visible action (or vice versa).
+function exactAction(el, title) {
+  return !!el && !!title && elemeSquash(text(el))===title && elemeSquash(elemeTextOf(el))===title &&
+    [el,...pricingElements(el,'*')].every(n=>!linkedAction(n)&&['aria-label','title','alt']
+      .every(key=>!elemeAttr(n,key)||elemeSquash(elemeAttr(n,key))===title));
 }
 
 const menu = one(document, '.menu,.goods-list,[aria-label="菜单"]');

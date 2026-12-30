@@ -155,7 +155,10 @@ func (s *shopping) paginate(page *shoppingPage, c catalog, q menuArgs, kind stri
 		return r, shoppingError("invalid_filter")
 	}
 	if q.Shop != "" && page.Shop.Ref != q.Shop {
-		return r, shoppingError("shop_changed")
+		known, found := s.stores[q.Shop]
+		if !found || known.Store != page.Shop.Ref || known.Address != page.Address.Ref {
+			return r, shoppingError("shop_changed")
+		}
 	}
 	r = menuPage{Shop: page.Shop, Source: page.Source, Captured: page.Captured, Snapshot: page.Snapshot, Coverage: "unknown", Items: []menuItem{}}
 	var matches []menuItem

@@ -55,6 +55,7 @@ func registerShopping(server *mcp.Server, s *shopping) {
 	registerCheckout(server, s)
 	registerDelivery(server, s)
 	registerOptions(server, s)
+	registerDirectory(server, s)
 	addShoppingTool(server, s, "status", "Read the current rendered context and obtain a local snapshot. No browser launch or navigation. Control and identity may be unknown.", func(ctx context.Context, _ emptyArgs) (any, error) {
 		if s.control != "" {
 			return s.controlStatus(), nil
