@@ -109,7 +109,7 @@ function readOrders(){
       status:consistentText(el)&&!cancelledAmount(el)?elemeSquash(text(el)).slice(0,40):'',
       entry:availability(orderButton(card,'.order-detail-btn','查看详情'))};
   });
-  return {rows,complete,truncated:cards.length>200,detail:!!orderDetail};
+  return {account:proof.account,rows,complete,truncated:cards.length>200,detail:!!orderDetail};
 }
 function readReceipt(){
   if(!orderDetail||orderList)return null;

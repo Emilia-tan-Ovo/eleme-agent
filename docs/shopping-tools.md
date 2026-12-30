@@ -115,3 +115,24 @@
 - 仅有「交易已完成」、没有明确送达证据时，严格追踪返回 `status_unverified`，不发送达事件。只有明确指向收货人的距离才可用于距离提醒，距商家不算。
 - 已核实的列表、历史或详情也用于防止状态倒退，但不会消耗提醒。比如列表刚显示退款，返回十秒前的送达详情也不会提醒送达。页面账号与订单区域标注冲突时不认领该单。每会话只记录最多 300 个目标的进度，超出返回 `tracking_limit`，不淘汰旧记录来重复发事件。
 - 不传 `order_ref` 仍是原跟踪方式，可按可见页获取状态、刷新或启动看板，旧 `order_id` 仅提示，不是绑定，也不能与严格引用混用。空引用或 `null` 不会转到旧模式。不要在严格模式降级后改用旧入口猜测。`TestShoppingWaitReleasesControl` 验证等待期间可以交给人，旧等待不会在交接后继续操作。
+
+## 桌面端到底在盯哪一单
+
+`eleme_notification_status {"order_ref":"order_…"}` 只读桌面进程的回执。无需恢复灵动岛、启动追踪、刷新订单或修改设置。不传引用只能查运行状况；核对某一单必须传本会话的完整引用，不能用尾号。只在已确认的同源测试环境或另获授权的部署中可用。
+
+例如，`{"status":"tracking","monitoring":true,"target_matched":true,"tracking_target":true,"interval_seconds":5,"alert_mode":"delivery_only","within_meters":0}` 表示正在读取指定订单，间隔 5 秒，不设提前距离。`delivery_and_distance` 才另有距离阈值。**以上都不是通知送达证明。**
+
+| 要核对的事 | 读哪些字段 |
+|---|---|
+| 看板有新回执吗 | `received_at` 是查询时间，`receipt_at` 是桌面发布时间，`last_successful_read_at` 是本目标最近一次可核实的读单时间。心跳不更新读单时间。 |
+| 读的是这单吗 | `other_order` 表示当前读到别单；`target_unverified` 或 `reference_unknown` 表示不能判断。`paused`、`waiting`、`interrupted`、`stale` 均不算正常盯单。`ended` 是订单结束，不是已通知。 |
+| 通知发送了吗 | `last_notification` 只报告该目标最近的事件、时间与调用结果。`failed` 代表发送失败；`dispatched` 只代表系统调用成功，不证明弹窗出现或用户已读。`last_notification_error` 保留最近的已知发送失败或初始化错误，重试成功后可对照时间。未观察到则省略。 |
+| 没有可靠回执怎么办 | `not_running` 未发现桌面实例；`no_receipt` 实例没有可读回执（包括旧版或未启用）；`unsupported_version` 版本不兼容；`timeout` 通道忙或心跳超过 15 秒；`invalid_receipt` / `unavailable` 无法验证。不要用偏好文件代替，也不要为了查状态自动呼出看板。 |
+
+Windows 上，已授权的桌面进程和 MCP 都需支持该协议。桌面在同一次读单中核对账号、完整订单身份、状态和更新时间；证据不足时暂停归属该单的提醒。原版默认模式不启用此通道。回执使用当前用户和 Windows 会话的临时文件，随写入进程关闭而删除，不传输账号、地址、订单号、通知正文或页面原文。每个进程周期使用随机标记，退出登录后作废。其他系统报告 `unavailable`。
+
+## 离线复现
+
+- `TestShoppingJourney` 在同一会话从单件应付 1360 分走到四件报价、人工换成五件、结算 1578 分、人工改时段和附加项并模拟支付 1568 分，再核对指定单。提交和付款按钮各由测试用户操作一次，助手零次。同尾号另一单先送达时没有发错通知，目标单的模拟接收器只收到一次。
+- `TestShoppingReadCost` 对同一份 220 按钮页面分别用原入口与结构化入口读车、人工换菜、再读车。两组各 2 次工具调用、2 次整页元素扫描、0 次导航、0 个额外 HTTP 请求；结构化入口第二次还返回了逐项差异。该结果只针对这段已加载的页面，不代表其他流程零请求。
+- Windows 的 `go test -count=1 -run '^TestNotificationWindows|^TestShoppingNotification' .` 另测跨进程临时回执、真实轮询读取、断线、错单和发送失败。使用临时浏览器与替代通知接收器，不启动用户的看板，不证明 Windows 实际展示了通知。

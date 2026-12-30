@@ -24,6 +24,7 @@ type detailArgs struct {
 
 // Transient renderer output only. Never return or retain these keys.
 type orderEvidence struct {
+	Position                                  *int
 	Stale                                     bool
 	Updated                                   string
 	Distance                                  *int
@@ -32,6 +33,8 @@ type orderEvidence struct {
 }
 
 type renderedOrders struct {
+	Login                       bool
+	Account                     string
 	Rows                        []orderEvidence
 	Detail, Complete, Truncated bool
 }
@@ -72,7 +75,7 @@ func (o orderSummary) finished() bool {
 	return o.Status == "delivered" || o.Status == "cancelled" || o.Status == "refunded"
 }
 
-func (s *shopping) identifyOrder(row orderEvidence, at time.Time) orderSummary {
+func (row orderEvidence) summary(at time.Time) orderSummary {
 	status := exactStatus(row.Status)
 	out := orderSummary{Shop: shopView{Name: row.Name}, Entry: row.Entry, Status: status.key,
 		stage: status.stage, updated: statusTime(row.Updated), distance: row.Distance, deliveryConfirmed: reportsDelivery(row.Status)}
@@ -87,12 +90,24 @@ func (s *shopping) identifyOrder(row orderEvidence, at time.Time) orderSummary {
 		return out
 	}
 	out.Placed = &placed
-	if s.account == "" || row.ShopKey == "" || row.Name == "" || len(row.Key) < 12 {
+	return out
+}
+
+func (s *shopping) identifyOrder(row orderEvidence, at time.Time, account string) orderSummary {
+	out := row.summary(at)
+	key := row.targetKey(s.origin, account)
+	if s.account == "" || out.Placed == nil || key == "" {
 		return out
 	}
 	out.Shop.Ref = s.token("shop", row.ShopKey, row.Name)
 	out.Ref = s.token("order", s.account, row.Key, out.Shop.Ref, row.Placed)
 	out.Tail = row.Key[len(row.Key)-4:]
+	if s.targets == nil {
+		s.targets = make(map[string]string)
+	}
+	if len(s.targets) < 300 {
+		s.targets[out.Ref] = key
+	}
 	return out
 }
 
@@ -122,7 +137,7 @@ func (s *shopping) readOrders(ctx context.Context, extras ...section) (*orderPag
 	}
 	out := &orderPage{page: page, detail: raw.Detail, complete: raw.Complete, truncated: raw.Truncated}
 	for _, r := range raw.Rows {
-		row := s.identifyOrder(r, page.Captured)
+		row := s.identifyOrder(r, page.Captured, raw.Account)
 		if row.Ref != "" {
 			row.progressIssue = s.rememberProgress(row, page.Captured)
 		}

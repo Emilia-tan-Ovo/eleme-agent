@@ -59,6 +59,9 @@ type BrowserManager struct {
 	prefs       *PreferencesStore
 	processLock *flock.Flock
 
+	// Configured once, on the opted-in desktop only.
+	receiptReader *desktopReader
+
 	dialogs dialogState
 	live    liveState
 
@@ -382,6 +385,8 @@ const pageStateJS = `(function(){` + jsCore + `
 })()`
 
 type rawPageState struct {
+	Checked *renderedOrders `json:"checked,omitempty"`
+
 	URL       string         `json:"url"`
 	Title     string         `json:"title"`
 	Text      string         `json:"text"`
@@ -461,7 +466,11 @@ func (b *BrowserManager) readPageStateMode(ctx context.Context, launch bool) (*r
 		return nil, err
 	}
 	var encoded string
-	if err := b.run(ctx, chromedp.Evaluate(pageStateJS, &encoded)); err != nil {
+	script := pageStateJS
+	if b.receiptReader != nil {
+		script = b.receiptReader.script
+	}
+	if err := b.run(ctx, chromedp.Evaluate(script, &encoded)); err != nil {
 		return nil, err
 	}
 	var state rawPageState
@@ -519,6 +528,7 @@ func (b *BrowserManager) withDialogNotice(tracker *Tracker) *Tracker {
 
 func (b *BrowserManager) trackerFromState(state *rawPageState) *Tracker {
 	kind, label := ClassifyPage(state.URL)
+	position := -1
 	tracker := &Tracker{
 		URL:           sanitizeURLForDisplay(state.URL),
 		Title:         state.Title,
@@ -536,7 +546,8 @@ func (b *BrowserManager) trackerFromState(state *rawPageState) *Tracker {
 	case "login":
 		tracker.Notice = "需要登录：请在弹出的独立浏览器窗口中手动完成登录，然后点击“打开订单”。程序不会代填账号、验证码或支付信息。"
 	case "orders":
-		order, _, active, unknown := activeCard(state.Cards)
+		order, selected, active, unknown := activeCard(state.Cards)
+		position = selected
 		if unknown != "" {
 			tracker.LoggedIn = true
 			tracker.Notice = "订单列表里有一笔订单的状态是“" + truncateRunes(maskPhones(unknown), 30) + "”，程序还不认识这个状态。请打开这笔订单查看进度。"
@@ -574,6 +585,9 @@ func (b *BrowserManager) trackerFromState(state *rawPageState) *Tracker {
 	// The distance changes with every reading. It is not part of the fingerprint,
 	// or whoever waits for a change would be woken up all the time.
 	parts := []string{tracker.PageKind}
+	if b.receiptReader != nil && state.Checked != nil {
+		tracker.observation = b.receiptReader.match(state.Checked, tracker, position)
+	}
 	if order := tracker.Order; order != nil {
 		tracker.PageText = "" // the structured fields say it in far fewer words
 		parts = append(parts, order.StatusKey, withoutDistance(order.RawStatus), order.Rider, withoutDistance(order.ETA), order.OrderRef, withoutDistance(strings.Join(order.Highlights, "|")))

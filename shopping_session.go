@@ -66,6 +66,7 @@ type quantityChange struct {
 // Nothing retained here contains the merchant's IDs or raw account/address
 // data. The key is regenerated at each session or observed account boundary.
 type shoppingMemory struct {
+	targets       map[string]string
 	tracks        map[string]trackCursor
 	reorders      map[string]string
 	detailAttempt string

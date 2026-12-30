@@ -31,6 +31,8 @@ type OrderProgress struct {
 
 // Tracker is the result of one read of the visible browser page.
 type Tracker struct {
+	observation *desktopObservation
+
 	URL           string         `json:"url"`
 	Title         string         `json:"title"`
 	PageKind      string         `json:"page_kind"`

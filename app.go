@@ -63,6 +63,7 @@ type App struct {
 	reopenOrder   atomic.Bool // the user asked for the order page, so open the order at once
 
 	alertMu    sync.Mutex
+	receipts   *desktopReporter
 	watch      orderWatch
 	sight      sightWatch
 	alertM     int
@@ -79,9 +80,10 @@ type App struct {
 const alertProblem = "Windows 系统通知发不出去，请留意这里的进度。"
 
 type pendingNotification struct {
-	title string
-	body  string
-	blind bool // about a gap in the tracking, and pointless once that is over
+	tag, event string
+	title      string
+	body       string
+	blind      bool // about a gap in the tracking, and pointless once that is over
 }
 
 func NewApp() *App {
@@ -111,6 +113,9 @@ func NewApp() *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	if s := newShopping(a.browser); s.desktop != nil {
+		a.startReceipts(s.origin)
+	}
 }
 
 func (a *App) domReady(ctx context.Context) {
@@ -492,6 +497,7 @@ func (a *App) GetMonitoringState() MonitoringState {
 
 func (a *App) shutdown(_ context.Context) {
 	a.StopMonitoring()
+	a.endReceipts()
 	a.browser.Close()
 }
 
@@ -639,6 +645,7 @@ func (a *App) SetAlertDistance(metres int) error {
 	if metres < 0 || metres > 5000 {
 		return fmt.Errorf("提醒距离应在 0 到 5000 米之间")
 	}
+	defer a.publishReceipt()
 	a.alertMu.Lock()
 	defer a.alertMu.Unlock()
 	if err := a.browser.prefs.SaveAlertDistance(metres); err != nil {
@@ -650,8 +657,33 @@ func (a *App) SetAlertDistance(metres int) error {
 
 // alert shows a system notification when a reading brings news worth it.
 func (a *App) alert(tracker *Tracker) {
+	a.alertWhile(context.Background(), tracker)
+}
+
+func (a *App) alertWhile(ctx context.Context, tracker *Tracker) {
+	defer a.publishReceipt()
 	a.alertMu.Lock()
 	defer a.alertMu.Unlock()
+	if ctx.Err() != nil || a.picking.Load() {
+		return
+	}
+	if a.receipts != nil {
+		original := tracker
+		tracker = a.checkedWatch(tracker)
+		defer func() { original.AlertProblem = tracker.AlertProblem }()
+		// A failed dispatch is not permission to retry its contents
+		// against another account, order or unverifiable screen.
+		if p := a.pending; p != nil && !p.blind {
+			if tracker.Order == nil {
+				// Keep the failed attempt, but wait for fresh proof to retry.
+				tracker.AlertProblem = alertProblem
+				return
+			}
+			if p.tag != tracker.Order.OrderRef || p.event != tracker.Order.StatusKey {
+				a.pending = nil
+			}
+		}
+	}
 	if a.notifyErr != nil {
 		tracker.AlertProblem = alertProblem
 	}
@@ -659,7 +691,7 @@ func (a *App) alert(tracker *Tracker) {
 		a.pending = nil
 	}
 	if a.pending != nil {
-		if err := a.notify(a.pending.title, a.pending.body); err != nil {
+		if err := a.dispatch(*a.pending); err != nil {
 			tracker.AlertProblem = alertProblem
 			return
 		}
@@ -667,20 +699,33 @@ func (a *App) alert(tracker *Tracker) {
 	}
 	event, next := a.watch.preview(tracker, a.alertM)
 	a.watch = next
-	blind := a.sight.step(next.active, tracker, time.Now())
+	following, now := next.active, time.Now()
+	if d := a.receipts; d != nil {
+		following = following || d.loginGap
+		now = d.now()
+	}
+	blind := a.sight.step(following, tracker, now)
 	var news pendingNotification
 	switch {
 	case event != "":
 		news.title, news.body = alertText(event, tracker.Order)
+		news.tag, news.event = tracker.Order.OrderRef, event
 	case blind:
 		news.title, news.body = blindText(tracker)
+		news.tag, news.event = next.ref, "lost_sight"
 		news.blind = true
 	default:
 		return
 	}
 	a.revealIsland()
-	if err := a.notify(news.title, news.body); err != nil {
-		a.pending = &news
+	if err := a.dispatch(news); err != nil {
+		if a.receipts != nil && event == eventNear {
+			// Re-evaluate the current distance and threshold, never
+			// replay the old message when the map disappears.
+			a.watch.near = false
+		} else {
+			a.pending = &news
+		}
 		tracker.AlertProblem = alertProblem
 	}
 }
@@ -710,11 +755,12 @@ func (a *App) StartMonitoring(intervalSeconds int) string {
 		intervalSeconds = 300
 	}
 
-	a.alertMu.Lock()
-	a.sight = sightWatch{} // time spent paused is not a gap
-	a.alertMu.Unlock()
-
-	a.notifyInit.Do(func() { a.notifyErr = runtime.InitializeNotifications(a.ctx) })
+	a.notifyInit.Do(func() {
+		err := runtime.InitializeNotifications(a.ctx)
+		a.alertMu.Lock()
+		a.notifyErr = err
+		a.alertMu.Unlock()
+	})
 
 	note := fmt.Sprintf("实时追踪已开启 · 每 %d 秒读取一次", intervalSeconds)
 	if a.notifyErr != nil {
@@ -725,12 +771,19 @@ func (a *App) StartMonitoring(intervalSeconds int) string {
 	if a.monitorCancel != nil {
 		a.monitorCancel()
 	}
+	a.alertMu.Lock()
+	a.sight = sightWatch{} // time spent paused is not a gap
+	if a.receipts != nil {
+		a.receipts.snapshot.State = "waiting"
+	}
+	a.alertMu.Unlock()
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.monitorCancel = cancel
 	a.monitorEvery = intervalSeconds
 	a.monitorActive = true
 	a.monitorNote = note
 	a.monitorMu.Unlock()
+	a.publishReceipt()
 
 	runtime.EventsEmit(a.ctx, "eleme-monitoring", MonitoringState{
 		Active:   true,
@@ -753,7 +806,7 @@ func (a *App) StartMonitoring(intervalSeconds int) string {
 				tracker := a.pollTracker(ctx, launch, &focus)
 				launch = false
 				if ctx.Err() == nil && !a.picking.Load() {
-					a.alert(tracker)
+					a.alertWhile(ctx, tracker)
 					a.notePayment(tracker)
 					runtime.EventsEmit(a.ctx, "eleme-tracker", tracker)
 				}
@@ -812,6 +865,7 @@ func (a *App) StopMonitoring() string {
 	a.monitorNote = "已暂停实时追踪"
 	every := a.monitorEvery
 	a.monitorMu.Unlock()
+	a.publishReceipt()
 	if a.ctx != nil {
 		runtime.EventsEmit(a.ctx, "eleme-monitoring", MonitoringState{
 			Active:   false,

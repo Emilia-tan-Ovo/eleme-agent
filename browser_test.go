@@ -119,8 +119,10 @@ func startFake(t *testing.T, launchArgs ...string) (*fakeSite, *BrowserManager) 
 			_ = b.chrome.Process.Kill()
 			_, _ = b.chrome.Process.Wait()
 		}
-		// Windows releases the profile files some time after the browser is gone.
-		for deadline := time.Now().Add(8 * time.Second); os.RemoveAll(b.profileDir) != nil && time.Now().Before(deadline); {
+		// On Windows, CrashpadMetrics-active.pma can stay locked for more
+		// than eight seconds after the browser exits. Retry only while the
+		// profile is busy; t.TempDir still reports a persistent failure.
+		for deadline := time.Now().Add(30 * time.Second); os.RemoveAll(b.profileDir) != nil && time.Now().Before(deadline); {
 			time.Sleep(200 * time.Millisecond)
 		}
 		<-chromeSlots

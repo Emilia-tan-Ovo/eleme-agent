@@ -25,6 +25,7 @@ type shopping struct {
 	browser *BrowserManager
 	origin  string
 	now     func() time.Time
+	desktop func() (desktopReceipt, string)
 }
 
 func newShopping(b *BrowserManager) *shopping {
@@ -41,6 +42,9 @@ func newShopping(b *BrowserManager) *shopping {
 	if (u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) ||
 		(u.Scheme == "https" && u.Host == "h5.ele.me" && os.Getenv("ELEME_AGENT_SHOPPING") == "authorized") {
 		s.origin = u.Scheme + "://" + u.Host
+		if u.Scheme == "https" {
+			s.desktop = readLocalReceipt
+		}
 	}
 	return s
 }
@@ -59,6 +63,7 @@ func registerShopping(server *mcp.Server, s *shopping) {
 	registerDirectory(server, s)
 	registerOrders(server, s)
 	registerReorder(server, s)
+	registerNotificationStatus(server, s)
 	addShoppingTool(server, s, "status", "Read the current rendered context and obtain a local snapshot. No browser launch or navigation. Control and identity may be unknown.", func(ctx context.Context, _ emptyArgs) (any, error) {
 		if s.control != "" {
 			return s.controlStatus(), nil
