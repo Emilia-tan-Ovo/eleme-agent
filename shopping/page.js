@@ -146,4 +146,28 @@ function readCart() {
   } else missing.push('lines');
   return cart;
 }
-return {shop:{name:label(shop)},regions,cart:readCart()};
+
+// Identity must come from the rendered object, never from its position,
+// button ref or a guess based on its name. Keys are replaced by local tokens
+// before the result leaves the server.
+function identity(el, attr) {
+  const value = elemeAttr(el,attr);
+  return value.length <=128 ? value : '';
+}
+const address = one(document,'.delivery-address,[aria-label="当前收货地址"]');
+const account = one(document,'.current-account[data-account-id],[aria-label="当前账号"][data-account-id]');
+const merchant = shop && shop.closest('header[data-shop-id],.shop-header[data-shop-id],[data-shop-id].shop-name,[data-shop-id].restaurant-name');
+const alias = label(one(address,'.address-alias,.address-tag'));
+const mode = one(document,'[aria-selected=true].delivery-mode,.current-delivery-mode');
+const proof = {
+  account:identity(account,'data-account-id'),
+  address:identity(address,'data-address-id'),addressText:text(address),
+  shop:identity(merchant,'data-shop-id'),
+  mode:label(mode),
+  rows:all(drawer,'li,.cart-item,.cart-line,[role=listitem]').slice(0,100).map(row=>identity(row,'data-sku-id'))
+};
+const login = all(document,'.login-required,.captcha,[aria-label="登录验证"]').length>0;
+const view = {shop:{name:label(shop)},regions,cart:readCart(),
+  login_required:login ? true : proof.account ? false : null,
+  address:{alias:/^(家|公司|学校|办公室|宿舍)$/.test(alias) ? alias : ''}};
+return {view,proof};

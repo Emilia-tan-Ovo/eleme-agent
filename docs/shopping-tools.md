@@ -13,3 +13,12 @@
 `coverage` 只描述行明细。件数按数量加总，不按行数。五件只见四份时返回 `{"count":5,"coverage":"partial","subtotal_fen":null,"missing":["lines"]}`；明确空车是 `empty`，未加载是 `unknown`。最多返回 100 行，超过时不报完整。窗口关闭返回 `page_unavailable`，未授权返回 `authorization_required`，均不自动重开。
 
 底栏只提取含金额单位的预估价；「预估 30 分钟」不是 30 元。差额提示最多 12 条，更多时 `missing` 有 `hints_truncated`。非餐厅／购物车页面返回 `not_cart_page`。
+
+## 接回现场
+
+`eleme_status {}` 读取页面类型、登录需求、当前地址别名、门店和购物车。`control:"unknown"` 不推测是谁动过页面；出现登录验证时只告知用户处理。`address_ref` 标识本次读到的地址，不等于已保存偏好。只识别常见短别名，不返回详细地址或平台账号标识。
+
+把返回的 `snapshot` 交给 `eleme_changes {"since":"snapshot_…"}` 或 `eleme_cart_changes`，一次返回新基线和差异。`TestShoppingChanges` 的四件换五件结果：`kept` 两项、`removed` 两项、`added` 三项，`estimate_delta_fen:-612`。数量、单价变化分别在 `quantity` 和 `prices`。重排不算修改。仅凭同名或旧按钮号不匹配商品。
+
+- `snapshot` 仅限本客户端会话最近 32 次观察，最长比较间隔 15 分钟。不传 `since` 时只给基线（`no_baseline`）。未观察到的切换不能追溯。
+- 地址或分店已变化时 `comparable:false`，原因分别为 `address_changed`、`shop_changed`；未读全、过期、账号切换或会话重启分别报告 `incomplete_cart`、`expired` 或 `session_invalidated`，不恢复旧车。只有能核对账号、地址、分店和完整明细身份时才提供 `cart_version`。引用和版本不可跨会话复用。
