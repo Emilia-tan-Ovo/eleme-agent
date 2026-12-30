@@ -46,6 +46,7 @@ func registerShopping(server *mcp.Server, b *BrowserManager) {
 	}
 	s := newShopping(b)
 	registerMenu(server, s)
+	registerCartUpdate(server, s)
 	addShoppingTool(server, s, "status", "Read the current rendered context and obtain a local snapshot. No browser launch or navigation. Control and identity may be unknown.", func(ctx context.Context, _ emptyArgs) (any, error) {
 		return s.observe(ctx)
 	})
@@ -98,6 +99,7 @@ func addShoppingTool[A any](server *mcp.Server, s *shopping, name, description s
 }
 
 type cartLine struct {
+	sku      string
 	Ref      string `json:"item_ref,omitempty"`
 	Name     string `json:"name"`
 	Spec     string `json:"spec,omitempty"`
@@ -128,6 +130,10 @@ type shopView struct {
 }
 
 type shoppingPage struct {
+	document      string
+	gesture       float64
+	stamp         string
+	cartDigest    string
 	Snapshot      string      `json:"snapshot,omitempty"`
 	Version       string      `json:"cart_version,omitempty"`
 	Address       addressView `json:"address"`
@@ -166,30 +172,22 @@ func (s *shopping) read(ctx context.Context, parts ...section) (*observation, er
 	}
 	var raw observation
 	err := s.browser.run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		var location string
-		if err := chromedp.Evaluate("location.origin+location.pathname", &location).Do(ctx); err != nil {
+		location, kind, err := s.location(ctx)
+		if err != nil {
 			return err
 		}
-		u, err := url.Parse(location)
-		if err != nil || u.Scheme+"://"+u.Host != s.origin {
-			return shoppingError("wrong_origin")
-		}
-		kind, _ := ClassifyPage(location)
 		if kind == "login" {
 			raw.View = &shoppingPage{Kind: kind, LoginRequired: new(true), Source: "location", Captured: s.now().UTC()}
 			return nil
 		}
-		if kind == "payment" {
-			return shoppingError("human_confirmation_required")
+		// Serialize with the same encoder as the action probe. CDP may
+		// reorder object keys when returning nested objects by value.
+		script := `(()=>{` + domReader(location, parts) + `return JSON.stringify({view,proof,details});})()`
+		var payload string
+		if err := chromedp.Evaluate(script, &payload).Do(ctx); err != nil {
+			return err
 		}
-		expected, _ := json.Marshal(location)
-		script := `(()=>{if(location.origin+location.pathname!==` + string(expected) + `) return null;` + jsCore + shoppingPageJS + `
-const details=[];`
-		for _, part := range parts {
-			script += "\ndetails.push((()=>{" + part.script + "\n})());"
-		}
-		script += `return {view,proof,details};})()`
-		if err := chromedp.Evaluate(script, &raw).Do(ctx); err != nil {
+		if err := json.Unmarshal([]byte(payload), &raw); err != nil {
 			return err
 		}
 		page := raw.View
@@ -201,6 +199,7 @@ const details=[];`
 				return err
 			}
 		}
+		page.stamp = s.token("rendered", location, raw)
 		page.Kind = kind
 		page.Source = "rendered"
 		page.Captured = s.now().UTC()

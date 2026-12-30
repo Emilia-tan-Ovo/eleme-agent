@@ -28,3 +28,13 @@
 `eleme_menu {"category":"热食","query":"套餐","page_size":2}` 按当前门店已渲染的名称、规格和分类筛选；可传 `shop_ref` 绑定分店。`loaded` 是已读匹配数，`next_cursor` 仅用于原条件、原版本的下一页（默认 12，最多 30）。复用时保留查询条件并传 `cursor`；改价、换店或更换过滤条件返回 `stale_cursor` 或 `shop_changed`。缺 `next_cursor` 只说明没有下一页已读结果，`end_not_seen` 表示网页可能还需手动加载，超过 600 张卡片标 `truncated`。不自动滚动、加载或展开。
 
 `eleme_item {"item_ref":"item_…"}` 重新确认可见的商品身份并返回规格组、必选状态、加料差价与限购。`TestShoppingMenu` 中同名两份的单价分别为 1000、1400；加蛋 `extra_fen:250`。仅有「12 元起」时 `minimum_fen:1200` 而 `unit_fen:null`。缺标识或同一标识对应矛盾的卡片时不给引用，旧引用无法确认则报 `stale_item`。`coverage` 描述列表覆盖范围，不表示平台已经披露所有商品条件。
+
+## 按目标数量改车
+
+先读 `eleme_menu` / `eleme_item` 确认商品和完整规格，再读 `eleme_cart`。例如 `eleme_cart_update {"cart_version":"cart_…","targets":[{"item_ref":"item_…","quantity":1}]}`。数量是**最终件数**，未列出的行保持原样，不是整车替换。一次最多 10 行、20 步，目标 0–20。仅对已展示的具体 SKU 操作，不自动选规格或滚动；歧义、加价选项、遮挡、售罄或证据不足交给人。零份还需 `remove:true`，不能清空整车。
+
+- `TestShoppingUpdate` 从 0 变 1，复读核对目标、价格和所有其他行后才给 `verified`；用新版本再设 1 为 `unchanged`。`estimate_delta_fen` 是两次页面预估差，不是实付。
+- 车版本约两分钟失效；观察到切店、换地址、换商品、分量或报价变更时重新读取。结果不保证整批原子性。人工插手可能返回 `conflict`，部分完成标 `partial`。第二步失联会得到 `verified / unknown / not_attempted`，不能把最后确认的数量当作当前值。先读新车对账，不自动重试、撤销或恢复旧车。
+- 内部只分发经原点击保护及语义复核的固定动作。页面不接受点击或迟迟未回显时宁可给 `reconcile_required`；不要改用通用控件绕过拒绝。
+
+新动作通过同一 DOM 节点同步触发一次普通点击，不模拟可信鼠标事件；若组件只接受可信事件，改由用户操作。检测到输入框聚焦、近期用户交互或页面跳转即停。测试通过临时浏览器在批次中断开连接，验证恢复后旧请求无效；不对用户操作做归因。

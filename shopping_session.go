@@ -15,12 +15,16 @@ import (
 type sinceArgs struct {
 	Since string `json:"since,omitempty" jsonschema:"snapshot from this session. Without one, report only the current baseline"`
 }
+
 type addressView struct {
 	Alias string `json:"alias,omitempty"`
 	Ref   string `json:"address_ref,omitempty"`
 }
 
 type pageProof struct {
+	Document    string
+	Gesture     float64
+	Busy        bool
 	Account     string
 	AddressText string
 	Address     string
@@ -46,6 +50,7 @@ type cartChanges struct {
 	Quantity   []quantityChange `json:"quantity,omitempty"`
 	Delta      *int             `json:"estimate_delta_fen"`
 }
+
 type priceChange struct {
 	Line   cartLine `json:"line"`
 	Before int      `json:"before_fen"`
@@ -61,16 +66,21 @@ type quantityChange struct {
 // Nothing retained here contains the merchant's IDs or raw account/address
 // data. The key is regenerated at each session or observed account boundary.
 type shoppingMemory struct {
-	key     [32]byte
-	history []*shoppingPage
-	account string
-	serial  uint64
+	key          [32]byte
+	history      []*shoppingPage
+	account      string
+	serial       uint64
+	cartDigest   string
+	cartRevision uint64
+	cartSince    time.Time
+	disclosed    map[string]string
 }
 
 func (s *shopping) forget() {
-	s.shoppingMemory = shoppingMemory{}
+	s.shoppingMemory = shoppingMemory{disclosed: make(map[string]string)}
 	rand.Read(s.key[:])
 }
+
 func (s *shopping) token(kind string, fields ...any) string {
 	hash := hmac.New(sha256.New, s.key[:])
 	_ = json.NewEncoder(hash).Encode([]any{kind, fields})
@@ -85,6 +95,11 @@ func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage
 	}
 	p, proof := r.View, r.Proof
 	p.Control = "unknown"
+	if proof.Busy {
+		p.Control = "user"
+	}
+	p.document = proof.Document
+	p.gesture = proof.Gesture
 	if p.LoginRequired != nil && *p.LoginRequired {
 		s.forget()
 		return &shoppingPage{Source: p.Source, Kind: "login", LoginRequired: new(true), Control: "user", Captured: p.Captured}, nil
@@ -112,6 +127,7 @@ func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage
 		l := &p.Cart.Lines[i]
 		if i < len(proof.Rows) && proof.Rows[i] != "" && occurrences[proof.Rows[i]] == 1 && p.Shop.Ref != "" && l.Name != "" {
 			l.Ref = s.token("item", p.Shop.Ref, proof.Rows[i], l.Name, l.Spec)
+			l.sku = s.token("sku", p.Shop.Ref, proof.Rows[i])
 		}
 	}
 	if p.Kind != "restaurant" && p.Kind != "cart" {
@@ -123,8 +139,14 @@ func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage
 	if p.bound && completeCart(p.Cart) {
 		lines := slices.Clone(p.Cart.Lines)
 		slices.SortFunc(lines, func(a, b cartLine) int { return strings.Compare(a.Ref, b.Ref) })
-		p.Version = s.token("cart", p.Shop.Ref, p.Address.Ref, p.mode, lines, p.Cart.Estimated, p.Cart.Hints)
+		p.cartDigest = s.token("contents", p.Shop.Ref, p.Address.Ref, p.mode, lines, p.Cart.Estimated, p.Cart.Hints)
+		if p.cartDigest != s.cartDigest || p.Captured.Before(s.cartSince) || p.Captured.Sub(s.cartSince) > 2*time.Minute {
+			s.cartSince = p.Captured
+			s.cartRevision++
+		}
+		p.Version = s.token("cart", s.cartRevision, p.cartDigest, p.document)
 	}
+	s.cartDigest = p.cartDigest
 	s.history = append(s.history, p)
 	if len(s.history) > 32 {
 		s.history[0] = nil
@@ -132,6 +154,7 @@ func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage
 	}
 	return p, nil
 }
+
 func completeCart(c cartView) bool {
 	if c.Coverage != "empty" && c.Coverage != "complete" {
 		return false
@@ -145,6 +168,7 @@ func completeCart(c cartView) bool {
 	}
 	return true
 }
+
 func (s *shopping) compareCart(current *shoppingPage, since string) cartChanges {
 	if since == "" {
 		return cartChanges{Reason: "no_baseline"}
@@ -172,7 +196,7 @@ func (s *shopping) compareCart(current *shoppingPage, since string) cartChanges 
 	case current.Version == "" || old.Version == "":
 		return cartChanges{Reason: "incomplete_cart"}
 	}
-	changed := current.Version != old.Version
+	changed := current.cartDigest != old.cartDigest
 	d := cartChanges{Comparable: true, Changed: &changed}
 	if current.Cart.Estimated != nil && old.Cart.Estimated != nil {
 		delta := *current.Cart.Estimated - *old.Cart.Estimated

@@ -32,6 +32,7 @@ type optionGroup struct {
 }
 
 type dishOption struct {
+	UnknownFee   bool   `json:"unknown_fee,omitempty"`
 	Name         string `json:"name"`
 	Availability string `json:"availability"`
 	Selected     *bool  `json:"selected"`
@@ -65,9 +66,11 @@ type catalog struct {
 	Items     []rawDish
 }
 
+func menuSection(c *catalog) section { return section{menuJS + "return readMenu(menu);", c} }
+
 func (s *shopping) menuContext(ctx context.Context) (*shoppingPage, catalog, error) {
 	var raw catalog
-	p, err := s.observe(ctx, section{menuJS + "return readMenu(menu);", &raw})
+	p, err := s.observe(ctx, menuSection(&raw))
 	if err != nil {
 		return nil, catalog{}, err
 	}
@@ -75,7 +78,7 @@ func (s *shopping) menuContext(ctx context.Context) (*shoppingPage, catalog, err
 		return nil, catalog{}, shoppingError("human_confirmation_required")
 	}
 	if p.Kind != "restaurant" || p.Shop.Ref == "" || s.account == "" {
-		return nil, catalog{}, shoppingError("unverified_shop")
+		return p, catalog{}, shoppingError("unverified_shop")
 	}
 	s.identifyDishes(p.Shop.Ref, &raw)
 	return p, raw, nil
@@ -204,13 +207,29 @@ func (s *shopping) paginate(page *shoppingPage, c catalog, q menuArgs, kind stri
 	return r, nil
 }
 
+func (s *shopping) disclose(p *shoppingPage, d *rawDish) {
+	if d == nil || d.Ref == "" {
+		return
+	}
+	if len(s.disclosed) >= 600 {
+		clear(s.disclosed)
+	}
+	s.disclosed[d.Ref] = s.token("offer", p.Address.Ref, p.mode, d)
+}
+
 func registerMenu(server *mcp.Server, s *shopping) {
 	addShoppingTool(server, s, "menu", "Filter the current shop's already rendered dishes. A cursor reads only the same loaded version, not the next network page. No navigation.", func(ctx context.Context, q menuArgs) (any, error) {
 		p, c, err := s.menuContext(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return s.paginate(p, c, q, "menu")
+		out, err := s.paginate(p, c, q, "menu")
+		if err == nil {
+			for _, item := range out.Items {
+				s.disclose(p, c.find(item.Ref))
+			}
+		}
+		return out, err
 	})
 	addShoppingTool(server, s, "item", "Resolve an item_ref in the current shop. Read visible specification groups, availability and prices; minimum_fen is not the price of a configured dish.", func(ctx context.Context, q itemArgs) (any, error) {
 		p, c, err := s.menuContext(ctx)
@@ -221,6 +240,7 @@ func registerMenu(server *mcp.Server, s *shopping) {
 		if d == nil {
 			return nil, shoppingError("stale_item")
 		}
+		s.disclose(p, d)
 		return map[string]any{"source": p.Source, "captured_at": p.Captured, "shop": p.Shop, "snapshot": p.Snapshot, "item": d.menuItem}, nil
 	})
 }

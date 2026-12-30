@@ -1,11 +1,21 @@
 // Menu and add-on lists share labels and limits, not paging state.
 // This function is injected only when the caller asks for catalog data.
+const menuRowSelector='.menu-item,.food-card,.goods-item,[role=listitem][data-sku-id]';
 function menuRows(root) {
-  return all(root,'.menu-item,.food-card,.goods-item,[role=listitem][data-sku-id]');
+  return all(root,menuRowSelector);
 }
-function addButtons(row) {
-  return all(row,'button,[role=button],tiga-button,.add-btn')
-    .filter(el=>/^(\+|＋|加购|加入购物车|添加|增加)$/.test(elemeSquash(text(el)||elemeAttr(el,'aria-label'))));
+function quantityButtons(row,add) {
+  const accepted=add ? /^(\+|＋|加购|加入购物车|添加|增加)$/ : /^(-|−|减|减少)$/;
+  return all(row, 'button,[role=button],tiga-button,'+(add?'.add-btn':'.minus-btn')).filter(el=>{
+    for(let n=el;n && n!==row;n=elemeParent(n)) {
+      if(n.matches('[data-sku-id]') && identity(n,'data-sku-id')!==identity(row,'data-sku-id')) return false;
+      // The boundary is the same even for a nested card with no SKU.
+      if(n.matches(menuRowSelector) || n.matches(cartRowSelector) ||
+         n.matches('label,form,a,fieldset,.spec-group'))return false;
+    }
+    const names=[text(el),elemeAttr(el,'aria-label'),elemeAttr(el,'title')].filter(Boolean);
+    return names.length>0 && names.every(v=>accepted.test(elemeSquash(v)));
+  });
 }
 function stock(el) {
   if (el.matches('.sold-out') || all(el,'.sold-out').length) return 'sold_out';
@@ -17,13 +27,15 @@ function readOptions(field) {
   const attr=elemeAttr(field,'aria-required');
   const options=all(field,'label,[role=radio],[role=checkbox],.sku-option').slice(0,40).map(el=>{
     const extra=one(el,'.extra-price,.price-delta');
-    const delta=amountText(extra).match(/^\+\s*[¥￥]\s*([\d.]+)$/);
+    const delta=amountText(extra||el).match(/\+\s*[¥￥]\s*([\d.]+)\s*元?$/);
+    const extraFen=delta ? fen(delta[1]) : null;
+    const unknownFee=extraFen===null && (!!extra || /[+＋¥￥元]|加价/.test(text(el)));
     const name=one(el,'.option-name');
     const input=one(el,'input[type=checkbox],input[type=radio]');
     const selected = el.matches('[aria-checked=true],.selected') ? true :
       el.matches('[aria-checked=false]') ? false : input ? input.checked : null;
     return {name:label(name||el).replace(/\s*\+\s*[¥￥][\d.]+$/,''),
-      availability:stock(el), selected, extra_fen:delta ? fen(delta[1]) : null};
+      availability:stock(el), selected, extra_fen:extraFen, unknown_fee:unknownFee};
   });
   return {name:label(one(field,'legend,.group-name')),required:attr==='true' ? true :
     attr==='false' ? false : null,options};
@@ -38,13 +50,13 @@ function readDish(row) {
   const limit=text(one(row,'.limit,.limit-count')).match(/^限购\s*(\d{1,3})\s*份$/);
   const fields=all(row,'fieldset,.spec-group,[role=radiogroup]');
   const groups=fields.slice(0,12).map(readOptions);
-  const add=addButtons(row);
+  const add=quantityButtons(row,true);
   const sold=row.matches('.sold-out') || all(row,'.sold-out').some(el=>!fields.some(f=>elemeInside(f,el)));
   const availability=sold ? 'sold_out' : row.matches('[disabled],.disabled,[aria-disabled=true],.unavailable') ?
     'unavailable' : add.length===1 ? stock(add[0]) : 'unknown';
   return {key:identity(row,'data-sku-id'),name,spec,category,availability,groups,
     unit_fen:price(amount),minimum_fen:from ? fen(from[1]) : null,limit:limit ? Number(limit[1]) : null,
-    incomplete:fields.length>12 || busy(row) || specs.length>1 ||
+    incomplete:fields.length>12 || busy(row) || specs.length>1 || all(row,menuRowSelector).length>0 ||
       groups.some(g=>!g.name || !g.options.length || g.options.some(o=>!o.name)) ||
       fields.some(f=>all(f,'label,[role=radio],[role=checkbox],.sku-option').length>40)};
 }

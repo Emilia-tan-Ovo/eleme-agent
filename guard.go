@@ -291,6 +291,11 @@ const targetInfoJS = `
   var el=elemeFindRef(document,REF);
   if(!el) return JSON.stringify({found:false});
   try{ el.scrollIntoView({block:'center',inline:'center'}); }catch(e){}
+` + inspectTargetJS
+
+// Inspect the actual element. Semantic shopping actions reuse the same hit
+// test and risk context without relabelling or scrolling the user's page.
+const inspectTargetJS = `
   var r=el.getBoundingClientRect(), cs=elemeStyle(el);
   var x=r.left+r.width/2, y=r.top+r.height/2;
   function words(node){

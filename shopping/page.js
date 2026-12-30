@@ -82,6 +82,7 @@ const menu = one(document, '.menu,.goods-list,[aria-label="菜单"]');
 const footers = all(document, '.cart-bar,.cart-footer,.cart-bottom,[aria-label="购物车底栏"]');
 const footer = footers.length ? (footers.length===1 ? footers[0] : null) : one(document, 'footer');
 const drawer = one(document, '.cart-list,.cart-items,[aria-label="已选商品"],[aria-label="购物车明细"]');
+const cartRowSelector='li,.cart-item,.cart-line,[role=listitem]';
 const shop = one(document, '.shop-name,.restaurant-name,[aria-label="门店名称"]');
 const entry = all(footer, 'button,[role=button],.checkout,.checkout-btn,tiga-button')
   .filter(el => /^(去结算|结算|去下单)$/.test(elemeSquash(text(el))));
@@ -119,7 +120,7 @@ function readCart() {
   if (checkout==='unknown') missing.push('checkout_entry');
   regions.footer = !footerText ? 'unknown' : missing.length ? 'partial' : 'complete';
 
-  const rows = all(drawer, 'li,.cart-item,.cart-line,[role=listitem]');
+  const rows = all(drawer,cartRowSelector);
   let specUnknown = false;
   const lines = rows.slice(0,100).map(row => {
     const specs = all(row,'.spec,.sku-name,[aria-label="规格"]');
@@ -164,12 +165,26 @@ const account = one(document,'.current-account[data-account-id],[aria-label="当
 const merchant = shop && shop.closest('header[data-shop-id],.shop-header[data-shop-id],[data-shop-id].shop-name,[data-shop-id].restaurant-name');
 const alias = label(one(address,'.address-alias,.address-tag'));
 const mode = one(document,'[aria-selected=true].delivery-mode,.current-delivery-mode');
+// Passive timestamp only. Never retain the event, input value or key.
+if (!window.__elemeShoppingActivity) {
+  const touched={at:-1e9};
+  window.__elemeShoppingActivity=touched;
+  for (const type of ['pointerdown','touchstart','keydown','input','wheel']) {
+    window.addEventListener(type,e=>{if(e.isTrusted)touched.at=performance.now();},
+      {capture:true,passive:true});
+  }
+}
+const gesture=window.__elemeShoppingActivity.at;
+const active=elemeActiveElement();
 const proof = {
+  document:String(performance.timeOrigin)+'/'+(window.navigation?.currentEntry?.id || location.pathname),
+  gesture, busy:performance.now()-gesture<1500 || !!(active &&
+    (active.matches('input,textarea,select,iframe') || active.isContentEditable)),
   account:identity(account,'data-account-id'),
   address:identity(address,'data-address-id'),addressText:text(address),
   shop:identity(merchant,'data-shop-id'),
   mode:label(mode),
-  rows:all(drawer,'li,.cart-item,.cart-line,[role=listitem]').slice(0,100).map(row=>identity(row,'data-sku-id'))
+  rows:all(drawer,cartRowSelector).slice(0,100).map(row=>identity(row,'data-sku-id'))
 };
 const login = all(document,'.login-required,.captcha,[aria-label="登录验证"]').length>0;
 const view = {shop:{name:label(shop)},regions,cart:readCart(),
