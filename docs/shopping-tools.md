@@ -59,3 +59,13 @@
 - 还可传 `provided:[{"shop_key":"s1","item_key":"a1","unit_fen":1200,"fees_fen":300}]` 比较调用方提供的单品方案，用匿名短键；费用未知就省略，总价留空。`TestShoppingCompareProvided` 在不打开浏览器的情况下处理 30 店、600 项。两工具一次最多 600 个输入方案，按原顺序每页 30 项，原参数配 `offset` 接续；`max_candidates` 限制实际检查数量（试算时这两项放 `constraints` 内）。`exhaustive` 仅指是否检查完传入候选，不枚举全店、不排名。
 
 底栏出现划线、过期等冲突时放弃该栏的金额试算（`pricing_conflict`），不从残缺数字拼出新报价；多条或不可读的互斥条件不能当作没有限制。
+
+## 原地核账与进入结算
+
+`eleme_checkout {}`（默认 `inspect`）只读当前结算页；还在店里时返回 `not_checkout`。只有 `eleme_checkout {"mode":"prepare","expected_cart_version":"cart_…"}` 可以从完整、同版本且配送方式明确的车点击一次「去结算」。已在结算页就留在原地。`cart_changed` 时重读车，`reconcile_required` 时先核对页面，不重放入口。不会提交订单、选券或加购卡。
+
+- `TestShoppingCheckout`：五件，`4078 + 300 + 0 − 800 − 2000 = 1578` 分。`bill.total_fen` 是显示金额，`calculated_fen` 是核算值，`difference_fen` 是前者减后者。原配送费被划掉时只取净额；商品到手合计已扣店减和红包，不能再减。卡广告 `advertised` 与已入账 `charged` 分开。收费项未披露、费用折叠、商品身份不完整或差一分都不出已核对报价。
+- `quote_ref` 指当次 `checkout` 来源，可供本地对比，不是已付。重新读单时换券、换时段、换门店、地址或金额等会使 `checkout_version` 变化，不能用旧版操作。`address_match` 核对上次读车时的地址证据，不用别名代替详细地址匹配。
+- `ready_for_review` 仅表示已核对、可以请本人检查；`blockers` 分列 `tableware_required`、`note_missing`、`address_changed`、`cart_unverified`、`unbalanced` 等待处理项。缺失基线、超过 15 分钟或备注和本地偏好冲突时不能称为就绪。不会在结算摘要中返回备注原文。
+
+若入口的辅助标签与「去结算」不一致则拒绝点击。应付正在加载时金额为空；已过时段标为 `delivery_elapsed`。`compare` 把已经观察到失效、离开结算页或超过当次有效期的旧报价标为 `historical_snapshot`；离线比较不会为了验证时效重新访问网页。

@@ -66,6 +66,12 @@ type quantityChange struct {
 // Nothing retained here contains the merchant's IDs or raw account/address
 // data. The key is regenerated at each session or observed account boundary.
 type shoppingMemory struct {
+	currentQuote string
+	lastCart     *shoppingPage
+	enteredCart  string
+	billDigest   string
+	billRevision uint64
+	billSince    time.Time
 	quotes       map[string]quote
 	order        []string
 	bases        map[string]priceBasis
@@ -91,6 +97,8 @@ func (s *shopping) token(kind string, fields ...any) string {
 }
 
 func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage, error) {
+	// Only a balanced, freshly observed checkout can reaffirm its quote.
+	s.currentQuote = ""
 	r, err := s.read(ctx, parts...)
 	if err != nil {
 		s.forget()
@@ -142,7 +150,7 @@ func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage
 	if p.bound && completeCart(p.Cart) {
 		lines := slices.Clone(p.Cart.Lines)
 		slices.SortFunc(lines, func(a, b cartLine) int { return strings.Compare(a.Ref, b.Ref) })
-		p.cartDigest = s.token("contents", p.Shop.Ref, p.Address.Ref, p.mode, lines, p.Cart.Estimated, p.Cart.Hints)
+		p.cartDigest = s.token("contents", p.Shop.Ref, p.Address.Ref, p.mode, serviceDay(p.Captured), lines, p.Cart.Estimated, p.Cart.Hints)
 		if p.cartDigest != s.cartDigest || p.Captured.Before(s.cartSince) || p.Captured.Sub(s.cartSince) > 2*time.Minute {
 			s.cartSince = p.Captured
 			s.cartRevision++
@@ -150,6 +158,12 @@ func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage
 		p.Version = s.token("cart", s.cartRevision, p.cartDigest, p.document)
 	}
 	s.cartDigest = p.cartDigest
+	if p.Kind == "restaurant" || p.Kind == "cart" {
+		s.lastCart = p
+	}
+	if p.Kind != "checkout" {
+		s.billDigest = ""
+	}
 	s.history = append(s.history, p)
 	if len(s.history) > 32 {
 		delete(s.bases, s.history[0].Snapshot)

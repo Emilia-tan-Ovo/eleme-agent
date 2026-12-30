@@ -76,6 +76,8 @@ type quote struct {
 	Source       string           `json:"source"`
 	Basis        string           `json:"baseline,omitempty"`
 	Shop         string           `json:"shop_ref"`
+	Slot         string           `json:"delivery_time,omitempty"`
+	Mode         string           `json:"delivery_mode,omitempty"`
 	Captured     *time.Time       `json:"captured_at,omitempty"`
 	Lines        []pricedLine     `json:"lines"`
 	Amount       *int             `json:"amount_fen"`
@@ -119,7 +121,7 @@ func (q *quote) budget(b *int) {
 }
 
 func (s *shopping) estimate(b priceBasis) quote {
-	q := quote{Ref: b.QuoteRef, Source: "estimated", Shop: b.Shop.Ref, Amount: b.Cart.Estimated, Captured: &b.Captured,
+	q := quote{Ref: b.QuoteRef, Source: "estimated", Shop: b.Shop.Ref, Mode: b.Mode, Amount: b.Cart.Estimated, Captured: &b.Captured,
 		Context:    s.token("terms", b.Shop.Ref, b.Address, b.Mode, b.Version, b.Offers, serviceDay(b.Captured)),
 		Unverified: []string{"checkout", "offer_validity", "final_fees"}}
 	for _, l := range b.Cart.Lines {
@@ -362,7 +364,9 @@ func (s *shopping) compare(_ context.Context, in compareArgs) (any, error) {
 			if !ok {
 				return nil, shoppingError("quote_unavailable")
 			}
-			if now := s.now(); q.Captured != nil && (now.Before(*q.Captured) || now.Sub(*q.Captured) > 15*time.Minute || serviceDay(now) != serviceDay(*q.Captured)) {
+			now := s.now()
+			stale := q.Source == "checkout" && (s.currentQuote != q.Ref || now.Sub(s.billSince) > 2*time.Minute)
+			if stale || q.Captured != nil && (now.Before(*q.Captured) || now.Sub(*q.Captured) > 15*time.Minute || serviceDay(now) != serviceDay(*q.Captured)) {
 				q.Unverified = append(slices.Clone(q.Unverified), "historical_snapshot")
 			}
 		} else {

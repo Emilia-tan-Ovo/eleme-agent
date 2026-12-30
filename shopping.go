@@ -40,15 +40,15 @@ func newShopping(b *BrowserManager) *shopping {
 	return s
 }
 
-func registerShopping(server *mcp.Server, b *BrowserManager) {
+func registerShopping(server *mcp.Server, s *shopping) {
 	if os.Getenv("ELEME_AGENT_SHOPPING") == "off" {
 		return
 	}
-	s := newShopping(b)
 	registerMenu(server, s)
 	registerCartUpdate(server, s)
 	registerOffers(server, s)
 	registerPricing(server, s)
+	registerCheckout(server, s)
 	addShoppingTool(server, s, "status", "Read the current rendered context and obtain a local snapshot. No browser launch or navigation. Control and identity may be unknown.", func(ctx context.Context, _ emptyArgs) (any, error) {
 		return s.observe(ctx)
 	})

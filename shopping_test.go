@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -16,8 +17,15 @@ type shoppingClient struct{ *mcp.ClientSession }
 
 func connectShopping(t *testing.T, b *BrowserManager) shoppingClient {
 	t.Helper()
+	return connectShoppingAt(t, b, time.Now)
+}
+
+func connectShoppingAt(t *testing.T, b *BrowserManager, now func() time.Time) shoppingClient {
+	t.Helper()
+	s := newShopping(b)
+	s.now = now
 	a, z := mcp.NewInMemoryTransports()
-	server, err := newMCPServer(b, newDashboardLauncher(true)).Connect(t.Context(), a, nil)
+	server, err := newMCPServerWithShopping(b, newDashboardLauncher(true), s).Connect(t.Context(), a, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +71,7 @@ func (r result) field(path string) any {
 	}
 	return v
 }
+
 func (r result) check(t *testing.T, path string, want any) {
 	t.Helper()
 	got := r.field(path)
@@ -73,6 +82,7 @@ func (r result) check(t *testing.T, path string, want any) {
 		t.Fatalf("%s = %v, want %v; receipt: %v", path, got, want, r)
 	}
 }
+
 func (r result) rows(t *testing.T, path string, n int) []result {
 	t.Helper()
 	list, ok := r.field(path).([]any)

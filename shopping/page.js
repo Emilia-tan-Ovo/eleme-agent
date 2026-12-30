@@ -94,6 +94,11 @@ function availability(el) {
   if (!el) return 'unknown';
   return el.matches(':disabled,[disabled],[aria-disabled=true],.disabled') ? 'disabled' : hit(el);
 }
+// A control's accessible name or description may live anywhere else
+// in the document. Do not infer what those external labels authorize.
+function linkedAction(el) {
+  return !!el.labels?.length || el.matches('[aria-labelledby],[aria-describedby],[aria-details],[aria-description],[aria-braillelabel],[aria-actions],[aria-haspopup]');
+}
 
 const menu = one(document, '.menu,.goods-list,[aria-label="菜单"]');
 const footers = all(document, '.cart-bar,.cart-footer,.cart-bottom,[aria-label="购物车底栏"]');
