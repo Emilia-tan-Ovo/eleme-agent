@@ -30,8 +30,9 @@ type pageProof struct {
 }
 
 type observation struct {
-	View  *shoppingPage
-	Proof pageProof
+	View    *shoppingPage
+	Proof   pageProof
+	Details []json.RawMessage
 }
 
 type cartChanges struct {
@@ -76,8 +77,8 @@ func (s *shopping) token(kind string, fields ...any) string {
 	return kind + "_" + hex.EncodeToString(hash.Sum(nil)[:12])
 }
 
-func (s *shopping) observe(ctx context.Context) (*shoppingPage, error) {
-	r, err := s.read(ctx)
+func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage, error) {
+	r, err := s.read(ctx, parts...)
 	if err != nil {
 		s.forget()
 		return nil, err

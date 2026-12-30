@@ -22,3 +22,9 @@
 
 - `snapshot` 仅限本客户端会话最近 32 次观察，最长比较间隔 15 分钟。不传 `since` 时只给基线（`no_baseline`）。未观察到的切换不能追溯。
 - 地址或分店已变化时 `comparable:false`，原因分别为 `address_changed`、`shop_changed`；未读全、过期、账号切换或会话重启分别报告 `incomplete_cart`、`expired` 或 `session_invalidated`，不恢复旧车。只有能核对账号、地址、分店和完整明细身份时才提供 `cart_version`。引用和版本不可跨会话复用。
+
+## 菜单和规格
+
+`eleme_menu {"category":"热食","query":"套餐","page_size":2}` 按当前门店已渲染的名称、规格和分类筛选；可传 `shop_ref` 绑定分店。`loaded` 是已读匹配数，`next_cursor` 仅用于原条件、原版本的下一页（默认 12，最多 30）。复用时保留查询条件并传 `cursor`；改价、换店或更换过滤条件返回 `stale_cursor` 或 `shop_changed`。缺 `next_cursor` 只说明没有下一页已读结果，`end_not_seen` 表示网页可能还需手动加载，超过 600 张卡片标 `truncated`。不自动滚动、加载或展开。
+
+`eleme_item {"item_ref":"item_…"}` 重新确认可见的商品身份并返回规格组、必选状态、加料差价与限购。`TestShoppingMenu` 中同名两份的单价分别为 1000、1400；加蛋 `extra_fen:250`。仅有「12 元起」时 `minimum_fen:1200` 而 `unit_fen:null`。缺标识或同一标识对应矛盾的卡片时不给引用，旧引用无法确认则报 `stale_item`。`coverage` 描述列表覆盖范围，不表示平台已经披露所有商品条件。

@@ -45,6 +45,7 @@ func registerShopping(server *mcp.Server, b *BrowserManager) {
 		return
 	}
 	s := newShopping(b)
+	registerMenu(server, s)
 	addShoppingTool(server, s, "status", "Read the current rendered context and obtain a local snapshot. No browser launch or navigation. Control and identity may be unknown.", func(ctx context.Context, _ emptyArgs) (any, error) {
 		return s.observe(ctx)
 	})
@@ -149,7 +150,14 @@ func shoppingError(code string) error {
 	return &ActionError{Code: code, Message: "未能核实当前页面。请由用户检查页面、授权和登录状态；不要自动重试操作。"}
 }
 
-func (s *shopping) read(ctx context.Context) (*observation, error) {
+// Optional, package-owned readers run inside the same DOM evaluation as
+// the cart. No executable source or selector is accepted from MCP input.
+type section struct {
+	script string
+	out    any
+}
+
+func (s *shopping) read(ctx context.Context, parts ...section) (*observation, error) {
 	if s.origin == "" {
 		return nil, shoppingError("authorization_required")
 	}
@@ -175,13 +183,23 @@ func (s *shopping) read(ctx context.Context) (*observation, error) {
 			return shoppingError("human_confirmation_required")
 		}
 		expected, _ := json.Marshal(location)
-		script := `(()=>{if(location.origin+location.pathname!==` + string(expected) + `) return null;` + jsCore + shoppingPageJS + `})()`
+		script := `(()=>{if(location.origin+location.pathname!==` + string(expected) + `) return null;` + jsCore + shoppingPageJS + `
+const details=[];`
+		for _, part := range parts {
+			script += "\ndetails.push((()=>{" + part.script + "\n})());"
+		}
+		script += `return {view,proof,details};})()`
 		if err := chromedp.Evaluate(script, &raw).Do(ctx); err != nil {
 			return err
 		}
 		page := raw.View
-		if page == nil {
+		if page == nil || len(raw.Details) != len(parts) {
 			return shoppingError("page_changed")
+		}
+		for i, part := range parts {
+			if err := json.Unmarshal(raw.Details[i], part.out); err != nil {
+				return err
+			}
 		}
 		page.Kind = kind
 		page.Source = "rendered"

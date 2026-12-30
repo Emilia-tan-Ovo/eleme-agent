@@ -45,8 +45,13 @@ function fen(s) {
   const m = /^([0-9]{1,6})(?:\.([0-9]{1,2}))?$/.exec(s);
   return m ? Number(m[1])*100 + Number((m[2] || '').padEnd(2,'0')) : null;
 }
+function amountText(el) {
+  if (!el || el.matches('del,s,.original-price') || all(el,'del,s,.original-price').length ||
+      getComputedStyle(el).textDecorationLine.includes('line-through')) return '';
+  return text(el).replace(/(\d)\s*\.\s*(?=\d)/g,'$1.');
+}
 function price(el) {
-  const m = /^(?:单价)?[¥￥]?([0-9.]+)元?$/.exec(elemeSquash(text(el)));
+  const m = /^(?:单价\s*)?[¥￥]?\s*([0-9.]+)\s*元?$/.exec(amountText(el));
   return m ? fen(m[1]) : null;
 }
 function quantity(s) {
@@ -170,4 +175,3 @@ const login = all(document,'.login-required,.captcha,[aria-label="登录验证"]
 const view = {shop:{name:label(shop)},regions,cart:readCart(),
   login_required:login ? true : proof.account ? false : null,
   address:{alias:/^(家|公司|学校|办公室|宿舍)$/.test(alias) ? alias : ''}};
-return {view,proof};
