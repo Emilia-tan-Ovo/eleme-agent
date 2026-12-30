@@ -125,6 +125,21 @@ function deliveryMode(value) {
   return 'unknown';
 }
 function readCart() {
+  // A heading cannot confer its identity on an explicitly different
+  // cart, row, footer, or any of their enclosing containers.
+  const conflict=n=>['shop','address','account'].some(k=>{
+    const attr='data-'+k+'-id';
+    return n.hasAttribute(attr)&&(!proof[k]||identity(n,attr)!==proof[k]);
+  });
+  for(const root of [drawer,footer]){
+    if(!root)continue;
+    let mismatch=pricingElements(root,'[data-shop-id],[data-address-id],[data-account-id]').some(conflict);
+    for(let n=root;n;n=elemeParent(n))if(conflict(n))mismatch=true;
+    if(mismatch){
+      proof.rows=[];
+      return {coverage:'unknown',checkout_entry:'unknown',lines:[],hints:[],missing:['cart_identity_conflict']};
+    }
+  }
   // Prices often style the fractional part separately. Join across an
   // explicit decimal point only, never across two adjacent digit runs.
   const raw = busy(footer) ? '' : text(footer).replace(/(\d)\s*\.\s*(?=\d)/g,'$1.');
