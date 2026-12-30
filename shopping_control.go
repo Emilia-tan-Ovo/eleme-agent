@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/chromedp/cdproto/target"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -18,6 +19,7 @@ type resumeArgs struct {
 }
 
 type handoff struct {
+	At                               time.Time
 	Shop, Address, Mode, Slot, Quote string
 	Bill                             shoppingBill
 }
@@ -99,7 +101,7 @@ func (s *shopping) handOver(ctx context.Context, d *dashboardLauncher, version s
 	if p.Control == "user" || p.tab == "" || r.Version == "" || version != r.Version {
 		return toolError(shoppingError("checkout_changed")), nil, nil
 	}
-	s.handoff = &handoff{Shop: r.Shop.Ref, Address: r.Address.Ref, Mode: r.Mode, Slot: r.Slot, Quote: r.Quote, Bill: r.Bill}
+	s.handoff = &handoff{At: r.Captured, Shop: r.Shop.Ref, Address: r.Address.Ref, Mode: r.Mode, Slot: r.Slot, Quote: r.Quote, Bill: r.Bill}
 	s.control = "user"
 	s.currentQuote = ""
 	// Request the same checkout window, not a different pending payment
