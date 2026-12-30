@@ -314,10 +314,13 @@ const targetInfoJS = `
     if(elemeInside(el,hit)) where='self';
     else for(var c=elemeParent(el);c;c=elemeParent(c)){ if(elemeInside(c,hit)){ if(small(c,160) || hit===c) where='near'; break; } }
   }
+  // Keep at least the former emulated height for risk checks. A short
+  // window can still show a button in a taller confirmation dialog.
+  var guardHeight=Math.max(844,innerHeight);
   var around=[];
   [el,hit].forEach(function(start){
     for(var a=start;a;a=elemeParent(a)){
-      if(!small(a,innerHeight*0.45)) continue;
+      if(!small(a,guardHeight*0.45)) continue;
       var t=elemeSquash(elemeTextOf(a));
       if(t && t.length<=160 && around.indexOf(t)<0) around.push(t);
     }
@@ -325,7 +328,7 @@ const targetInfoJS = `
 
   var dialog='';
   for(var p=elemeParent(el);p && p!==document.body && p!==document.documentElement;p=elemeParent(p)){
-    if(p.getBoundingClientRect && p.getBoundingClientRect().height>innerHeight+1) break;
+    if(p.getBoundingClientRect && p.getBoundingClientRect().height>guardHeight+1) break;
     var said=elemeSquash(elemeTextOf(p));
     if(said.length>600){ if(dialog.length<60) dialog=said.slice(0,600); break; }
     if(said.length>dialog.length) dialog=said;

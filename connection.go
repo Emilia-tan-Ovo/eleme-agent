@@ -303,13 +303,14 @@ func (b *BrowserManager) connect(endpoint string, openTab bool) error {
 	b.cancel = cancel
 	b.endpoint = endpoint
 	b.targetID = chromedp.FromContext(ctx).Target.TargetID
-	// The dedicated window is intentionally phone-shaped so H5 menus render
-	// their real mobile layout instead of a stretched desktop fallback.
+	// Keep the mobile layout width, but let Chrome size the height to the
+	// available content area. A fixed height clips bottom bars on short or
+	// high-DPI displays. Zero disables CDP's height override on resize too.
 	metricsCtx, metricsCancel := context.WithTimeout(ctx, operationTimeout)
 	defer metricsCancel()
 	_ = chromedp.Run(metricsCtx,
-		emulation.SetDeviceMetricsOverride(mobileWidth, mobileHeight, 2, true).
-			WithScreenWidth(mobileWidth).WithScreenHeight(mobileHeight),
+		emulation.SetDeviceMetricsOverride(mobileWidth, 0, 2, true).
+			WithScreenWidth(mobileWidth),
 	)
 	if goHome { // an empty tab would tell neither the user nor the agent anything
 		homeCtx, homeCancel := context.WithTimeout(ctx, operationTimeout)

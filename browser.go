@@ -27,7 +27,6 @@ const (
 	elemeURL       = "https://h5.ele.me/minisite/pages/index/index?spm=a2ogi.13147251.0.0"
 	elemeOrdersURL = "https://h5.ele.me/minisite/pages/order-list/index?spm=a2ogi.13147251.0.0"
 	mobileWidth    = 390
-	mobileHeight   = 844
 
 	// focusTimeout is how long a tapped order may take to open.
 	focusTimeout = 8 * time.Second
