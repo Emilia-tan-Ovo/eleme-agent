@@ -132,6 +132,19 @@ func alertText(event string, order *OrderProgress) (title, body string) {
 // requested distance (0 to skip that), the order is over, or the limit has
 // passed. progress is called after every reading.
 func (b *BrowserManager) WaitForOrder(ctx context.Context, within int, limit, every time.Duration, progress func()) (string, *Tracker, error) {
+	return b.waitForOrder(ctx, within, limit, every, progress, pausePolling)
+}
+
+func pausePolling(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+func (b *BrowserManager) waitForOrder(ctx context.Context, within int, limit, every time.Duration, progress func(), pause func(context.Context, time.Duration) error) (string, *Tracker, error) {
 	var (
 		watch    orderWatch
 		last     *Tracker
@@ -179,10 +192,8 @@ func (b *BrowserManager) WaitForOrder(ctx context.Context, within int, limit, ev
 		if time.Now().Add(every).After(deadline) {
 			return eventTimeout, last, nil
 		}
-		select {
-		case <-ctx.Done():
-			return "", nil, ctx.Err()
-		case <-time.After(every):
+		if err := pause(ctx, every); err != nil {
+			return "", nil, err
 		}
 	}
 }

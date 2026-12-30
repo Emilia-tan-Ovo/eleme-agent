@@ -106,3 +106,12 @@
 `eleme_history {}` 辨认已完成的目标单，再用 `eleme_reorder {"order_ref":"order_…"}`。仅在完整订单列表能同时核实原店、当前地址、无待付冲突、原规格可售、该店现车为空，且入口明确只加到购物车时，才点击一次「再买一单」。在详情、列表未到底、存在未核实记录、旧待付、现车已有商品或没有足够证据时先请本人核对，不能转去搜索相似店或用通用点击重试。
 
 `TestShoppingReorder` 的两个同名分店换序后仍只访问目标店一次。`verified` 仅表示这辆车的商品、规格、数量与历史一致：原商品合计 2990 分、现价 3090 分，增加 100 分；旧单实付和当前底栏预估分开显示，**不是新订单的应付**。重复读同一结果是 `unchanged`。`conflict` 或 `unknown` 先读车并人工核对，绝不清车、替换或补点。失联、回到历史页或重启时不能据此判断未成功。
+
+## 只跟这一单
+
+- `eleme_track_order {"order_ref":"order_…"}` 和兼容名 `eleme_get_order_status` 仅核对当前已展示的指定单。`eleme_wait_until {"order_ref":"order_…","within_meters":500,"max_wait_seconds":60}` 每 5 秒在原页核一次；省略距离则只等订单结束。严格模式不切页、不主动刷新、不打开看板，也不修改桌面提醒设置。若页面自身不再更新，会明确报告过期，不能靠预计时刻推断送达。
+- 先看 `target_matched`、`reason` 和 `status_updated_at`。`target_lost` 需要重新定位目标，不能挑另一笔继续。`interrupted` 是读取中断；`freshness_unverified` 是缺少可信的状态时间；`stale` 包括数据超过 60 秒、时间异常、刷新失败或状态倒退。`timeout` 只是本次等候结束。`picked_up:false` 表示未取餐，不能因经过附近而发提醒。距离单位为米。
+- `event` 只有在 `new_event:true` 时才可转告一次。`within_distance` 与 `delivered` 分开，取消 `cancelled`、退款 `refunded` 也不当送达。去重限当前会话及已验证身份，不保证跨重启。`TestShoppingTrack` 与 `TestShoppingTrackWhileWaiting` 用两个同尾号订单、列表重排及错误详情检验这一点；查错单、等待与恢复均无额外导航。
+- 仅有「交易已完成」、没有明确送达证据时，严格追踪返回 `status_unverified`，不发送达事件。只有明确指向收货人的距离才可用于距离提醒，距商家不算。
+- 已核实的列表、历史或详情也用于防止状态倒退，但不会消耗提醒。比如列表刚显示退款，返回十秒前的送达详情也不会提醒送达。页面账号与订单区域标注冲突时不认领该单。每会话只记录最多 300 个目标的进度，超出返回 `tracking_limit`，不淘汰旧记录来重复发事件。
+- 不传 `order_ref` 仍是原跟踪方式，可按可见页获取状态、刷新或启动看板，旧 `order_id` 仅提示，不是绑定，也不能与严格引用混用。空引用或 `null` 不会转到旧模式。不要在严格模式降级后改用旧入口猜测。`TestShoppingWaitReleasesControl` 验证等待期间可以交给人，旧等待不会在交接后继续操作。

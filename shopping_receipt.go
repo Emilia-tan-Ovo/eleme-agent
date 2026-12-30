@@ -97,9 +97,9 @@ func (s *shopping) receipt(p *shoppingPage, row orderSummary, raw *rawReceipt, n
 	}
 	// A checkout total, a user report, and a sum on a pending, cancelled
 	// or refunded order are not evidence of a completed payment.
-	if r.Bill.Coverage == "complete" {
+	if r.Bill.Coverage == "complete" && !row.Stale {
 		switch row.Status {
-		case "merchant_accepted", "preparing", "rider_assigned", "picking_up", "picked_up", "delivering", "arriving", "delivered":
+		case "merchant_accepted", "preparing", "rider_assigned", "awaiting_pickup", "picking_up", "picked_up", "delivering", "arriving", "delivered":
 			r.Payment = "paid"
 			terms := s.token("terms", r.Shop.Ref, r.Address.Ref, p.mode, serviceDay(p.Captured), r.Slot, raw.Ledger.Fees, raw.Ledger.Card)
 			r.Quote = s.token("paid_quote", row.Ref, terms, r.Bill)
@@ -130,7 +130,7 @@ func (s *shopping) orderDetail(ctx context.Context, a detailArgs) (any, error) {
 	if book.detail || a.Mode != "open" {
 		return nil, shoppingError("detail_not_visible")
 	}
-	if row.Entry != "enabled" || row.Status == "unknown" {
+	if row.Entry != "enabled" || row.Status == "unknown" || row.Stale {
 		return nil, shoppingError("not_actionable")
 	}
 	attempt := s.token("detail", book.page.document)

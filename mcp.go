@@ -13,6 +13,7 @@ import (
 type emptyArgs struct{}
 
 type trackArgs struct {
+	Ref     string `json:"order_ref,omitempty" jsonschema:"optional strict order_ref from orders or history. Do not combine with the legacy hint"`
 	OrderID string `json:"order_id,omitempty" jsonschema:"optional human-readable hint only; progress is always read from the currently visible official page"`
 }
 
@@ -45,8 +46,9 @@ type waitArgs struct {
 }
 
 type waitUntilArgs struct {
-	WithinMeters   int `json:"within_meters,omitempty" jsonschema:"return as soon as the rider, having picked up the food, is at or within this many metres, e.g. 1000. Omit it to wait only for the end of the order."`
-	MaxWaitSeconds int `json:"max_wait_seconds,omitempty" jsonschema:"give up after this long, from 10 to 3600 seconds; default 600. Keep it below your client's tool-call timeout."`
+	Ref            string `json:"order_ref,omitempty" jsonschema:"optional strict order_ref; only watch this exact order, without navigation"`
+	WithinMeters   int    `json:"within_meters,omitempty" jsonschema:"return as soon as the rider, having picked up the food, is at or within this many metres, e.g. 1000. Omit it to wait only for the end of the order."`
+	MaxWaitSeconds int    `json:"max_wait_seconds,omitempty" jsonschema:"give up after this long, from 10 to 3600 seconds; default 600. Keep it below your client's tool-call timeout."`
 }
 
 type selectAddressArgs struct {
@@ -156,30 +158,28 @@ func newMCPServerWithShopping(manager *BrowserManager, dashboard *dashboardLaunc
 		}), nil, nil
 	})
 
+	track := func(ctx context.Context, req *mcp.CallToolRequest, args trackArgs) (*mcp.CallToolResult, any, error) {
+		if strictTarget(req, args.Ref) {
+			if args.OrderID != "" {
+				return toolError(shoppingError("conflicting_target")), nil, nil
+			}
+			return s.trackExact(ctx, req, args.Ref, 0, 0, nil)
+		}
+		tracker, err := manager.LiveTracker(ctx)
+		if err != nil {
+			return toolError(err), nil, nil
+		}
+		dashboard.EnsureOnce(true)
+		return textToolResult(tracker), nil, nil
+	}
 	legacyTool(server, s, &mcp.Tool{
 		Name:        "eleme_track_order",
-		Description: "Read the currently visible official order page and return structured delivery progress: normalized status, stage 0-5, rider name when shown, ETA/distance text (distance_m in metres when it is the distance to the user), highlights, and a fingerprint for change detection. Near-real-time: the official order page is reloaded when its content is older than about 20 seconds (60 for unpaid or finished orders), unless the user is interacting with it. page_loaded_at says how old the content is; stale=true means the last reload failed and an earlier reading is returned. It does not use GPS or private APIs. If on the order list with an active order, use eleme_open_active_order then call this again for detail.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ trackArgs) (*mcp.CallToolResult, any, error) {
-		tracker, err := manager.LiveTracker(ctx)
-		if err != nil {
-			return toolError(err), nil, nil
-		}
-		dashboard.EnsureOnce(true)
-		return textToolResult(tracker), nil, nil
-	})
-
-	// Backward-compatible name from earlier versions.
+		Description: "With order_ref: check only this verified order on the rendered page. Never opens a tab or dashboard, reloads or selects a replacement. Report an event only when new_event=true; target_lost, stale or interrupted is NOT delivery. Without order_ref: legacy visible tracker; order_id is only a hint. Returns status, stage, rider, ETA, distance, highlights and fingerprint. Legacy tracking may reload older pages and start the dashboard; stale=true marks an earlier reading.",
+	}, track)
 	legacyTool(server, s, &mcp.Tool{
 		Name:        "eleme_get_order_status",
-		Description: "Compatibility alias for eleme_track_order. Reads rendered status only and never submits an order.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ trackArgs) (*mcp.CallToolResult, any, error) {
-		tracker, err := manager.LiveTracker(ctx)
-		if err != nil {
-			return toolError(err), nil, nil
-		}
-		dashboard.EnsureOnce(true)
-		return textToolResult(tracker), nil, nil
-	})
+		Description: "Compatibility alias for eleme_track_order. order_ref requests strict tracking; order_id is only a legacy hint. Never submits an order.",
+	}, track)
 
 	legacyTool(server, s, &mcp.Tool{
 		Name:        "eleme_open_active_order",
@@ -199,7 +199,7 @@ func newMCPServerWithShopping(manager *BrowserManager, dashboard *dashboardLaunc
 	legacyTool(server, s, &mcp.Tool{
 		Name:        "eleme_wait_for_update",
 		Description: "Long-poll the visible order page for a progress change, up to 55 seconds. Pass previous_fingerprint from eleme_track_order. Returns {changed, tracker}; the rider's distance alone does not count as a change. Use it to report every step of the order. To be told only when the rider is near or the food has arrived, use eleme_wait_until: one call instead of dozens.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args waitArgs) (*mcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args waitArgs) (*mcp.CallToolResult, any, error) {
 		timeout := args.TimeoutSeconds
 		if timeout == 0 {
 			timeout = 25
@@ -247,17 +247,15 @@ func newMCPServerWithShopping(manager *BrowserManager, dashboard *dashboardLaunc
 			if time.Now().After(deadline) {
 				return textToolResult(map[string]any{"changed": false, "tracker": last}), nil, nil
 			}
-			select {
-			case <-ctx.Done():
-				return toolError(ctx.Err()), nil, nil
-			case <-time.After(time.Duration(interval) * time.Second):
+			if err := s.pauseFor(req, "wait_for_update")(ctx, time.Duration(interval)*time.Second); err != nil {
+				return toolError(err), nil, nil
 			}
 		}
 	})
 
 	legacyTool(server, s, &mcp.Tool{
 		Name:        "eleme_wait_until",
-		Description: "Wait locally, in ONE call, until the rider is at or within within_meters of the user (optional) or the order is delivered, cancelled or refunded. Saves tokens: nothing is returned in between. Opens the active order by itself when the browser shows the order list. Returns a short {reason, status, eta, distance, distance_m}; reason is within_distance, delivered, cancelled, refunded, timeout (call again if still wanted) or no_order (the browser is no longer on an order page). within_distance needs a distance on the official page, which some deliveries do not show; the wait then still ends on delivery. Read-only.",
+		Description: "With order_ref: watch the exact visible order without switching pages, refreshing or launching a dashboard. Announce only new_event=true. Loss of evidence or an expired timestamp ends the wait explicitly. Without order_ref: legacy visible tracking. Wait locally, in ONE call, until the rider is at or within within_meters of the user (optional) or the order is delivered, cancelled or refunded. Saves tokens: nothing is returned in between. Opens the active order by itself when the browser shows the order list. Returns a short {reason, status, eta, distance, distance_m}; reason is within_distance, delivered, cancelled, refunded, timeout (call again if still wanted) or no_order (the browser is no longer on an order page). within_distance needs a distance on the official page, which some deliveries do not show; the wait then still ends on delivery. Read-only.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args waitUntilArgs) (*mcp.CallToolResult, any, error) {
 		limit := args.MaxWaitSeconds
 		if limit == 0 {
@@ -273,10 +271,13 @@ func newMCPServerWithShopping(manager *BrowserManager, dashboard *dashboardLaunc
 				_ = req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{ProgressToken: token, Progress: readings})
 			}
 		}
+		if strictTarget(req, args.Ref) {
+			return s.trackExact(ctx, req, args.Ref, args.WithinMeters, time.Duration(limit)*time.Second, progress)
+		}
 		if err := manager.AttachExisting(ctx); err == nil {
 			dashboard.EnsureOnce(true)
 		}
-		reason, tracker, err := manager.WaitForOrder(ctx, max(args.WithinMeters, 0), time.Duration(limit)*time.Second, 5*time.Second, progress)
+		reason, tracker, err := manager.waitForOrder(ctx, max(args.WithinMeters, 0), time.Duration(limit)*time.Second, 5*time.Second, progress, s.pauseFor(req, "wait_until"))
 		if err != nil {
 			return toolError(err), nil, nil
 		}
@@ -322,7 +323,7 @@ func newMCPServerWithShopping(manager *BrowserManager, dashboard *dashboardLaunc
 
 	legacyTool(server, s, &mcp.Tool{
 		Name:        "eleme_hand_over_payment",
-		Description: "With checkout_version, recheck the bill first; needs_input asks the human to complete blockers, review asks them to verify the order. Neither proves payment. Without a shopping checkout, use the legacy flow: call this once the checkout page is ready (address, items, coupon, note, tableware all set) and only the user's check and payment are left. Brings the dedicated browser window in front of the user's other windows without taking the keyboard focus, shows a 去付款 button on the desktop Dynamic Island, and starts live tracking so the desktop app notices the payment. It clicks nothing and never submits or pays. Its message warns when the checkout page does not show the chosen address or the order_note; fix that first. Afterwards tell the user the shop, items, address, note and total, ask them to pay in that window, and stop touching the browser until they say they have paid. Returns nothing_to_pay when the browser is not on a checkout or payment page.",
+		Description: "Ask the user to review, submit and pay personally. Never clicks, submits or pays. With checked shopping enabled, supply checkout_version: review means ready to check, needs_input means the user must resolve blockers. Without a reliable checkout no island payment prompt is requested. In all cases stop shopping after handover. Only resume after explicit user confirmation. With extensions disabled the legacy flow shows the window, requests the desktop payment prompt and warns of address or note mismatches. Neither a prompt nor a handover verifies payment; nothing_to_pay means no payment page was identified.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args handArgs) (*mcp.CallToolResult, any, error) {
 		if args.Version != "" && s.origin == "" {
 			return toolError(shoppingError("authorization_required")), nil, nil

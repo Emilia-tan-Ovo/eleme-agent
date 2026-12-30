@@ -24,6 +24,9 @@ type detailArgs struct {
 
 // Transient renderer output only. Never return or retain these keys.
 type orderEvidence struct {
+	Stale                                     bool
+	Updated                                   string
+	Distance                                  *int
 	PayButton                                 bool
 	Key, ShopKey, Name, Placed, Status, Entry string
 }
@@ -34,17 +37,26 @@ type renderedOrders struct {
 }
 
 type orderSummary struct {
-	PaymentConflict bool       `json:"payment_conflict,omitempty"`
-	Ref             string     `json:"order_ref,omitempty"`
-	Tail            string     `json:"tail,omitempty"`
-	Shop            shopView   `json:"shop"`
-	Status          string     `json:"status"`
-	Placed          *time.Time `json:"placed_at,omitempty"`
-	Entry           string     `json:"detail_entry"`
+	Stale             bool `json:"stale,omitempty"`
+	updated           time.Time
+	progressIssue     string
+	distance          *int
+	stage             int
+	deliveryConfirmed bool
+	PaymentConflict   bool       `json:"payment_conflict,omitempty"`
+	Ref               string     `json:"order_ref,omitempty"`
+	Tail              string     `json:"tail,omitempty"`
+	Shop              shopView   `json:"shop"`
+	Status            string     `json:"status"`
+	Placed            *time.Time `json:"placed_at,omitempty"`
+	Entry             string     `json:"detail_entry"`
 }
 
 // Do not match a substring in a disclaimer or a negated status.
 func exactStatus(text string) statusRule {
+	if text == "未取餐" || text == "骑手未取餐" || text == "骑手还未取餐" {
+		return statusRule{key: "awaiting_pickup", label: "未取餐", stage: 2}
+	}
 	if text == "已完成" {
 		return statusRules[0]
 	}
@@ -61,11 +73,14 @@ func (o orderSummary) finished() bool {
 }
 
 func (s *shopping) identifyOrder(row orderEvidence, at time.Time) orderSummary {
-	out := orderSummary{Shop: shopView{Name: row.Name}, Entry: row.Entry, Status: exactStatus(row.Status).key}
+	status := exactStatus(row.Status)
+	out := orderSummary{Shop: shopView{Name: row.Name}, Entry: row.Entry, Status: status.key,
+		stage: status.stage, updated: statusTime(row.Updated), distance: row.Distance, deliveryConfirmed: reportsDelivery(row.Status)}
 	if row.PayButton && out.Status != "pending_payment" {
 		out.Status = "unknown"
 		out.PaymentConflict = true
 	}
+	out.Stale = row.Stale
 	const layout = "2006-01-02 15:04"
 	placed, err := time.ParseInLocation(layout, row.Placed, serviceZone)
 	if err != nil || placed.After(at) || placed.Format(layout) != row.Placed {
@@ -107,7 +122,11 @@ func (s *shopping) readOrders(ctx context.Context, extras ...section) (*orderPag
 	}
 	out := &orderPage{page: page, detail: raw.Detail, complete: raw.Complete, truncated: raw.Truncated}
 	for _, r := range raw.Rows {
-		out.rows = append(out.rows, s.identifyOrder(r, page.Captured))
+		row := s.identifyOrder(r, page.Captured)
+		if row.Ref != "" {
+			row.progressIssue = s.rememberProgress(row, page.Captured)
+		}
+		out.rows = append(out.rows, row)
 	}
 	return out, nil
 }

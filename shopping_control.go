@@ -61,6 +61,7 @@ func legacyTool[A any](server *mcp.Server, s *shopping, tool *mcp.Tool, fn mcp.T
 			return nil, nil, ctx.Err()
 		}
 		if open, ok := any(a).(openOrdersArgs); ok && open.UserPaid && s.control == "user" && req.Session == s.client {
+			s.authority++
 			s.control = "verification"
 		}
 		if !s.allowed(name, req.Session) {
@@ -102,6 +103,7 @@ func (s *shopping) handOver(ctx context.Context, d *dashboardLauncher, version s
 		return toolError(shoppingError("checkout_changed")), nil, nil
 	}
 	s.handoff = &handoff{At: r.Captured, Shop: r.Shop.Ref, Address: r.Address.Ref, Mode: r.Mode, Slot: r.Slot, Quote: r.Quote, Bill: r.Bill}
+	s.authority++
 	s.control = "user"
 	s.currentQuote = ""
 	// Request the same checkout window, not a different pending payment
@@ -158,6 +160,7 @@ func (s *shopping) resume(_ context.Context, a resumeArgs) (any, error) {
 		return nil, shoppingError("confirmation_required")
 	}
 	s.cartDigest, s.billDigest, s.currentQuote = "", "", ""
+	s.authority++
 	if a.Paid {
 		s.control = "verification"
 		return map[string]any{"control": s.control, "payment": "unverified"}, nil

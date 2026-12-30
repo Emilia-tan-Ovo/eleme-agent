@@ -66,6 +66,7 @@ type quantityChange struct {
 // Nothing retained here contains the merchant's IDs or raw account/address
 // data. The key is regenerated at each session or observed account boundary.
 type shoppingMemory struct {
+	tracks        map[string]trackCursor
 	reorders      map[string]string
 	detailAttempt string
 	stores        map[string]knownBranch
@@ -96,6 +97,7 @@ type shoppingMemory struct {
 }
 
 func (s *shopping) forget() {
+	s.authority++
 	s.shoppingMemory = shoppingMemory{disclosed: make(map[string]string), bases: make(map[string]priceBasis)}
 	rand.Read(s.key[:])
 }

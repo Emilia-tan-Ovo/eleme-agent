@@ -17,9 +17,10 @@ import (
 // shopping holds the state of one stdio server. Reading is deliberately
 // separate from opening a browser, selecting an address or navigating.
 type shopping struct {
-	control string
-	mu      sync.Mutex
-	client  *mcp.ServerSession
+	authority uint64
+	control   string
+	mu        sync.Mutex
+	client    *mcp.ServerSession
 	shoppingMemory
 	browser *BrowserManager
 	origin  string
