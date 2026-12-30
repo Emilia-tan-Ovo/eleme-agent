@@ -57,8 +57,15 @@ function readCheckout(){
        return !!value && value!=='去结算';
     })));
   const note=one(document,'.order-note .note-value,[aria-label="当前订单备注"]');
+  const noteRoot=one(document,'.order-note');
+  const noteText=note?.matches('.placeholder') && /^(未填写|填写备注|添加备注)$/.test(text(note)) ? '' : text(note).slice(0,256);
+  // Keep draft values in the renderer. Only a matching display can
+  // confirm a note; an unsaved draft is never evidence of success.
+  const draft=all(noteRoot,'textarea').some(box=>box.value!==''&&box.value!==noteText);
   const table=one(document,'.tableware,[aria-label="餐具选择"]');
-  const option=elemeSquash(label(one(table,'.selected,[aria-checked=true]')));
+  const selected=one(table,'.selected,[aria-checked=true],[aria-selected=true],:checked');
+  const option=selected&&!cancelledAmount(selected)&&!selected.matches('[aria-checked=false],[aria-selected=false]') ?
+    elemeSquash(label(selected)):'';
   const selectedTime=one(document,'.delivery-time,[aria-label="已选送达时间"]');
   const slot=selectedTime&&!busy(selectedTime)&&!cancelledAmount(selectedTime)?elemeSquash(text(selectedTime)):'';
   // Some pickers disappear BEFORE a separate Yes/No confirmation.
@@ -71,11 +78,12 @@ function readCheckout(){
       elemeSquash(text(el)+elemeAttr(el,'aria-label')+elemeAttr(el,'title'))));
   return {
     ledger:readLedger(document,false), entryRisk,
-    noteKnown:!!note && !busy(note) && !all(note,'input,textarea,[contenteditable]').length,
-    note:note?.matches('.placeholder') && /^(未填写|填写备注|添加备注)$/.test(text(note)) ? '' : text(note).slice(0,256),
+    noteKnown:!!note && !draft && !busy(note) && !busy(noteRoot) && !cancelledAmount(note) &&
+      !all(note,'input,textarea,[contenteditable]').length,
+    note:noteText,
     tableware:!table||busy(table) ? 'unknown' :
       /^(不需要餐具|无需餐具|不需要|[1-9]\d?份(?:餐具)?)$/.test(option) ? option :
-      table.matches('[aria-required=true],.required') ? 'required' : 'unknown',
+      table.matches('[aria-required=true],.required') && /^(请选择|请选择餐具)$/.test(option) ? 'required' : 'unknown',
     slot:/^(尽快送达|\d{4}-\d\d-\d\d\d\d:\d\d[-–~至]\d\d:\d\d)$/.test(slot) ? slot.replace(/^(\d{4}-\d\d-\d\d)(\d\d:\d\d)[-–~至]/,'$1 $2–') : '',
     blocked:pendingTime||all(document,'.required-missing,.selection-required,[aria-invalid=true]').length>0
   };

@@ -64,9 +64,12 @@ var (
 func processWindows(pid uint32, class string) []windows.HWND {
 	enumMu.Lock()
 	enumFound = nil
-	_ = windows.EnumWindows(enumCallback, nil)
+	err := windows.EnumWindows(enumCallback, nil)
 	all := enumFound
 	enumMu.Unlock()
+	if err != nil {
+		return nil
+	}
 
 	var out []windows.HWND
 	for _, hwnd := range all {
@@ -153,11 +156,15 @@ func mouseHeld() bool {
 // raiseBrowser puts the browser window in front of the others. Without focus,
 // the user can go on typing where they are.
 func raiseBrowser(pid uint32, focus bool) bool {
+	var candidates []uintptr
 	for _, window := range processWindows(pid, chromeClass) {
 		hwnd := uintptr(window)
 		if owner, _, _ := procGetWindow.Call(hwnd, gwOwner); owner != 0 || !windows.IsWindowVisible(window) {
 			continue // a bubble of the browser, or one of its hidden windows
 		}
+		candidates = append(candidates, hwnd)
+	}
+	restore := func(hwnd uintptr) bool {
 		if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
 			show := uintptr(swShowNoActivate)
 			if focus {
@@ -174,17 +181,40 @@ func raiseBrowser(pid uint32, focus bool) bool {
 				}
 			}
 		}
-		// Windows does not let a background program take the foreground. Being
-		// topmost for a moment brings the window up all the same.
-		for _, layer := range []uintptr{hwndTopmost, hwndNoTopmost} {
-			procSetWindowPos.Call(hwnd, layer, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
-		}
-		if focus {
-			procSetForegroundWindow.Call(hwnd)
-		}
-		return true
+		iconic, _, _ := procIsIconic.Call(hwnd)
+		return iconic == 0 && windows.IsWindowVisible(windows.HWND(hwnd))
 	}
-	return false
+	placed := placeBrowser(candidates, restore, func(hwnd, layer uintptr) bool {
+		ok, _, _ := procSetWindowPos.Call(hwnd, layer, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
+		return ok != 0
+	})
+	if !placed {
+		return false
+	}
+	hwnd := candidates[0]
+	if focus {
+		procSetForegroundWindow.Call(hwnd)
+	}
+	iconic, _, _ := procIsIconic.Call(hwnd)
+	return iconic == 0 && windows.IsWindowVisible(windows.HWND(hwnd))
+}
+
+// A PID does not identify a window if Chrome has several. A successful
+// restore alone is not a successful raise. If the temporary topmost
+// state couldn't be cleared, try to undo it but do not claim success.
+func placeBrowser(candidates []uintptr, restore func(uintptr) bool, set func(uintptr, uintptr) bool) bool {
+	if len(candidates) != 1 {
+		return false
+	}
+	hwnd := candidates[0]
+	if !restore(hwnd) || !set(hwnd, hwndTopmost) {
+		return false
+	}
+	if !set(hwnd, hwndNoTopmost) {
+		set(hwnd, hwndNoTopmost)
+		return false
+	}
+	return true
 }
 
 // waitForProcessExit blocks until pid exits (or timeout elapses) so a freshly

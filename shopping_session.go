@@ -66,6 +66,11 @@ type quantityChange struct {
 // Nothing retained here contains the merchant's IDs or raw account/address
 // data. The key is regenerated at each session or observed account boundary.
 type shoppingMemory struct {
+	cartConflict  bool
+	handoff       *handoff
+	noteScope     string
+	noteIntent    string
+	optionAttempt string
 	uncertainSlot string
 	currentQuote  string
 	lastCart      *shoppingPage
@@ -160,10 +165,15 @@ func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage
 	}
 	s.cartDigest = p.cartDigest
 	if p.Kind == "restaurant" || p.Kind == "cart" {
+		s.cartConflict = false
 		s.lastCart = p
 	}
 	if p.Kind != "checkout" {
 		s.billDigest = ""
+		s.noteScope, s.noteIntent = "", ""
+	} else if saved := s.browser.SavedAddressPreference(); saved != nil {
+		title := normalizeForCompare(saved.Title)
+		p.savedMismatch = title == "" || !strings.Contains(normalizeForCompare(proof.AddressText), title)
 	}
 	s.history = append(s.history, p)
 	if len(s.history) > 32 {

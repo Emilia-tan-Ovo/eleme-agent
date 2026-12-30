@@ -63,7 +63,7 @@ func deliveryWindow(slot string) (time.Time, time.Time, bool) {
 
 // Compare only the actual note field, not marketing text or a dish name.
 // The note itself must not appear in a quote or the session history.
-func (s *shopping) checkNote(f checkoutFields) string {
+func (s *shopping) checkNote(p *shoppingPage, f checkoutFields) string {
 	if !f.NoteKnown {
 		return "unknown"
 	}
@@ -72,6 +72,15 @@ func (s *shopping) checkNote(f checkoutFields) string {
 		return "unknown"
 	}
 	shown := strings.Join(strings.Fields(f.Note), " ")
+	if s.noteScope == s.noteKey(p) && s.noteIntent != "" {
+		if shown == "" {
+			return "missing"
+		}
+		if s.noteIntent == s.token("note", prefs.OrderNote, shown) {
+			return "matched"
+		}
+		return "conflict"
+	}
 	if prefs.OrderNote == "" {
 		if shown == "" {
 			return "empty"
@@ -87,16 +96,13 @@ func (s *shopping) checkNote(f checkoutFields) string {
 	return "matched"
 }
 
-func (r *checkoutView) matchCart(p, base *shoppingPage, expected string) {
+func (r *checkoutView) matchCart(p, base *shoppingPage) {
 	if !p.bound {
 		r.Blockers = append(r.Blockers, "context_unverified")
 	}
 	if base == nil || base.Version == "" || !base.bound || !p.bound {
 		r.Blockers = append(r.Blockers, "cart_unverified")
 		return
-	}
-	if expected != "" && expected != base.Version {
-		r.Blockers = append(r.Blockers, "cart_changed")
 	}
 	if p.Captured.Before(base.Captured) || p.Captured.Sub(base.Captured) > 15*time.Minute {
 		r.Blockers = append(r.Blockers, "cart_expired")
@@ -122,10 +128,21 @@ func (r *checkoutView) matchCart(p, base *shoppingPage, expected string) {
 
 func (s *shopping) checkBill(p *shoppingPage, f checkoutFields, expected string) *checkoutView {
 	r := &checkoutView{Source: "checkout", Captured: p.Captured, Navigation: "none",
-		Shop: p.Shop, Address: p.Address, Mode: p.Channel, Slot: f.Slot, Tableware: f.Tableware, Note: s.checkNote(f),
+		Shop: p.Shop, Address: p.Address, Mode: p.Channel, Slot: f.Slot, Tableware: f.Tableware, Note: s.checkNote(p, f),
 		Bill: s.readBill(p.Shop.Ref, f.Ledger)}
 	r.nonDelivery = s.nonDeliveryTerms(f)
-	r.matchCart(p, s.lastCart, expected)
+	r.matchCart(p, s.lastCart)
+	// An explicit mismatch must not silently become editable when the
+	// next call omits the cart version. Reconcile it or read the cart.
+	if expected != "" {
+		s.cartConflict = s.lastCart == nil || s.lastCart.Version != expected
+	}
+	if s.cartConflict {
+		r.Blockers = append(r.Blockers, "cart_changed")
+	}
+	if p.savedMismatch {
+		r.Blockers = append(r.Blockers, "saved_address_unverified")
+	}
 	r.Blockers = append(r.Blockers, r.Bill.Missing...)
 	if start, _, valid := deliveryWindow(f.Slot); p.Channel == "unknown" || !valid && f.Slot != "尽快送达" {
 		r.Slot = ""
@@ -147,7 +164,7 @@ func (s *shopping) checkBill(p *shoppingPage, f checkoutFields, expected string)
 	}
 	r.Ready = len(r.Blockers) == 0
 	terms := s.token("terms", p.Shop.Ref, p.Address.Ref, p.mode, serviceDay(p.Captured), f.Slot, f.Ledger.Fees, f.Ledger.Card)
-	digest := s.token("checkout_state", p.document, terms, f, r.Note)
+	digest := s.token("checkout_state", p.document, terms, f, r.Note, s.cartConflict, p.savedMismatch)
 	changed := digest != s.billDigest || p.Captured.Before(s.billSince) || p.Captured.Sub(s.billSince) > 2*time.Minute
 	if changed {
 		r.PreviousExpired = s.billDigest != ""
@@ -155,7 +172,7 @@ func (s *shopping) checkBill(p *shoppingPage, f checkoutFields, expected string)
 		s.billSince = p.Captured
 		s.billDigest = digest
 	}
-	if !p.bound || r.Bill.Coverage != "complete" {
+	if !p.bound || r.Bill.Coverage != "complete" || s.cartConflict {
 		return r
 	}
 	r.Version = s.token("checkout", s.billRevision, digest)

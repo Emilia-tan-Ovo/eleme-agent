@@ -24,8 +24,13 @@ func connectShoppingAt(t *testing.T, b *BrowserManager, now func() time.Time) sh
 	t.Helper()
 	s := newShopping(b)
 	s.now = now
+	return connectShoppingClient(t, newMCPServerWithShopping(b, newDashboardLauncher(true), s))
+}
+
+func connectShoppingClient(t *testing.T, srv *mcp.Server) shoppingClient {
+	t.Helper()
 	a, z := mcp.NewInMemoryTransports()
-	server, err := newMCPServerWithShopping(b, newDashboardLauncher(true), s).Connect(t.Context(), a, nil)
+	server, err := srv.Connect(t.Context(), a, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

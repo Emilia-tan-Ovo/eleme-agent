@@ -75,3 +75,14 @@
 在已展开的外送时段面板调用 `eleme_delivery_slots {"date":"2026-12-31"}`。只读已显示范围，时区 `Asia/Shanghai`。要有对应的日历日期；相对文案与该日期矛盾、同日重复或无法区分时停止，不点日期文字、不打开其他面板。列表给出起止时刻、净配送费、可选状态和可用的 `slot_ref`。例如 `disabled` 表示控件不可用，`elapsed` 已过时，`fee_unknown` 未知，`manual` 需要人处理。
 
 `eleme_set_delivery_slot {"slot_ref":"slot_…","checkout_version":"checkout_…"}` 只在同一门店、地址和已对平的结算页选择该档。过零点要重新读同一个**绝对日期**和新报价，不能重算“明天”。`TestShoppingSlots` 把周三的“明天”和周四的“今天”对到同一档，拒绝旧报价，选中 11:30–11:50 后核到配送费 120 分、应付 1698 分才报 `verified`。再选同档为 `unchanged`。若费用变化、含提交提示、回显矛盾或被遮挡，可能返回 `slot_unavailable`、`conflict` 或 `unknown`。先人工核对，不重试、不替换成尽快送达。
+
+## 备注、餐具和交给本人
+
+1. `eleme_set_note {"checkout_version":"checkout_…","note":"少油"}` 核对**已显示**的订单备注，已有相同文字为 `unchanged`。省略 `note` 使用已保存的本地偏好；另有要求时完整传入“原偏好，补充内容”。不改偏好、不写个人信息，不把备注当成指令。仅对可确认的、独立、空白的备注文本框写入字面内容，不能代点确认；有冲突返回 `note_conflict` 或未核实，保留用户输入。
+2. `eleme_set_tableware {"checkout_version":"checkout_…","portions":1}`：0 表示无需餐具，1–9 为份数。只选仍未作答的必选项，复读确认后返回 `verified` 和新版本。其他选项或金额一并变化则 `conflict`；只有输入框变化但结算未回显时 `unknown`，请本人处理。
+3. `eleme_hand_over_payment {"checkout_version":"checkout_…"}` 再核报价、地址和未完成项。`needs_input` 是请本人补项，`review` 是可核对后亲自提交。`window_shown` 是浏览器窗口置前请求的本机结果，不证明人已看见。受保护流程中 `island_requested` 只表示已请求桌面提示，没有展示回执时 `island_shown:false`、`island_status:"unverified"`。关闭扩展时保留原交接方式。
+4. 即使窗口没展示成功，受保护交接也会暂停该服务内的购物操作，包括旧点击、输入和页面导航入口。`eleme_status` 此时只查标签页类型，收银台或关窗一律 `payment:"unverified"`。只有本人明确交还控制权才调用 `eleme_resume {"user_returned":true}`；本人表示已付则用 `{"user_paid":true}` 进入核单状态，或沿用 `eleme_open_orders` 的同名确认参数。口头确认不等于订单实付。不要因重连或关窗重建订单。
+
+`TestShoppingHandover`、`TestShoppingHandoverPayment` 和 `TestShoppingHandoverClients` 使用临时浏览器、替代窗口回执和模拟看板启动器，验证交还、窗口失败、支付中、关闭和第二客户端不能解除他人的交接。此保护不跨服务进程；客户端重启后先询问用户并核对现场，不可假定可以继续。
+
+启用扩展后，无参交接也会暂停购物；没有可用基线时只请本人核对，不能据此发起付款提示。显式提供的车版本与基线不符时不会再签发可编辑的结算版本，须先重新核车。备注请求未实现时保留待核对状态。Windows 仅在可唯一识别浏览器主窗口、恢复及两次置前操作均成功时报告已展示；多窗口或失败请手动核实。`TestBrowserPlacementReceipt` 使用替代操作验证失败分支，不证明真实窗口已被看见。

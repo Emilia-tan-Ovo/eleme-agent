@@ -115,9 +115,27 @@ func (b *BrowserManager) onBrowser(step func(browser context.Context, targets []
 // ShowWindow brings the dedicated browser window in front of the others. The
 // keyboard focus only moves there if focus is set.
 func (b *BrowserManager) ShowWindow(focus bool) error {
+	return b.showWindow(focus, "")
+}
+
+func (b *BrowserManager) showWindow(focus bool, expected string) error {
 	return b.onBrowser(func(browser context.Context, targets []*target.Info) error {
-		if id, tabs := b.pageToShow(targets); tabs > 1 {
-			_ = target.ActivateTarget(id).Do(browser)
+		id, tabs := b.pageToShow(targets)
+		if expected != "" {
+			found := false
+			for _, t := range targets {
+				if kind, _ := ClassifyPage(t.URL); t.TargetID == id && string(id) == expected && kind == "checkout" && b.managedPageURL(t.URL) {
+					found = true
+				}
+			}
+			if !found {
+				return shoppingError("window_unverified")
+			}
+		}
+		if tabs > 1 {
+			if err := target.ActivateTarget(id).Do(browser); err != nil && expected != "" {
+				return err
+			}
 		}
 		processes, err := systeminfo.GetProcessInfo().Do(browser)
 		if err != nil {

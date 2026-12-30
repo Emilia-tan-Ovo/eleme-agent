@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -78,6 +80,7 @@ const details=[];`
 // A command is built internally for one specific action, never from a
 // client-provided selector, element number, URL or executable string.
 type shoppingCommand struct {
+	note       string
 	validUntil time.Time
 	parts      []section
 	selectJS   string
@@ -85,6 +88,17 @@ type shoppingCommand struct {
 
 func (cmd shoppingCommand) script(loc string) string {
 	inspect := strings.ReplaceAll(inspectTargetJS, "(SUBMIT)", "("+literal(submitLabelPattern)+")")
+	check := "if(el.matches(indirect))return null;"
+	commit := "HTMLElement.prototype.click.call(current.el);"
+	if cmd.note != "" {
+		// A note can only fill an empty, dedicated textarea. Never focus,
+		// select, replace another draft, press a key or submit a form.
+		check = `if(!(el instanceof HTMLTextAreaElement)||el.readOnly||el.disabled||el.value!==''||
+		 el.matches('[contenteditable],[aria-disabled=true],[aria-readonly=true],.disabled,[form],[formaction]')||
+		 linkedAction(el)||(el.maxLength>=0&&el.maxLength<` + strconv.Itoa(utf8.RuneCountInString(cmd.note)) + `))return null;`
+		commit = `Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(current.el,` + literal(cmd.note) + `);
+		 current.el.dispatchEvent(new Event('input',{bubbles:true}));`
+	}
 	return `(()=>{
  const probe=()=>{
  ` + domReader(loc, cmd.parts) + `
@@ -93,7 +107,8 @@ func (cmd shoppingCommand) script(loc string) string {
  })();
  if(!el || !visible(el) || !el.isConnected || !(el instanceof HTMLElement))return null;
  const indirect='form,a,label,input,select,textarea,summary,[contenteditable],[disabled],.disabled,[aria-disabled=true],[formaction],[popovertarget],[commandfor]';
- if(el.form || el.matches(indirect) || el.querySelector('label,a,button,input,select,textarea,summary')) return null;
+ ` + check + `
+ if(el.form || el.querySelector('label,a,button,input,select,textarea,summary')) return null;
  const ancestors=[];
  for(let parent=elemeParent(el);parent;parent=elemeParent(parent)){
    if(parent.matches(indirect+',button,[role=button]'))return null;
@@ -112,7 +127,7 @@ func (cmd shoppingCommand) script(loc string) string {
     // Same node, same hit test, same risk text and same rendered evidence.
     // No asynchronous work between this comparison and the one dispatch.
     if(!current || before.el!==current.el || before.payload!==current.payload) return false;
-    HTMLElement.prototype.click.call(current.el);
+    ` + commit + `
     return true;
  }};
 })()`
@@ -169,6 +184,9 @@ func (s *shopping) act(ctx context.Context, p *shoppingPage, cmd shoppingCommand
 			return shoppingError("page_changed")
 		}
 		info := &checked.Info
+		if cmd.note != "" && (kind != "checkout" || isSensitiveField(info)) {
+			return shoppingError("sensitive_input_blocked")
+		}
 		if e = guardClick(kind, info); e != nil {
 			return e
 		}
