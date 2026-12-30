@@ -66,23 +66,24 @@ type quantityChange struct {
 // Nothing retained here contains the merchant's IDs or raw account/address
 // data. The key is regenerated at each session or observed account boundary.
 type shoppingMemory struct {
-	currentQuote string
-	lastCart     *shoppingPage
-	enteredCart  string
-	billDigest   string
-	billRevision uint64
-	billSince    time.Time
-	quotes       map[string]quote
-	order        []string
-	bases        map[string]priceBasis
-	key          [32]byte
-	history      []*shoppingPage
-	account      string
-	serial       uint64
-	cartDigest   string
-	cartRevision uint64
-	cartSince    time.Time
-	disclosed    map[string]string
+	uncertainSlot string
+	currentQuote  string
+	lastCart      *shoppingPage
+	enteredCart   string
+	billDigest    string
+	billRevision  uint64
+	billSince     time.Time
+	quotes        map[string]quote
+	order         []string
+	bases         map[string]priceBasis
+	key           [32]byte
+	history       []*shoppingPage
+	account       string
+	serial        uint64
+	cartDigest    string
+	cartRevision  uint64
+	cartSince     time.Time
+	disclosed     map[string]string
 }
 
 func (s *shopping) forget() {

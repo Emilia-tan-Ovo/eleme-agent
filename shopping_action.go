@@ -78,8 +78,9 @@ const details=[];`
 // A command is built internally for one specific action, never from a
 // client-provided selector, element number, URL or executable string.
 type shoppingCommand struct {
-	parts    []section
-	selectJS string
+	validUntil time.Time
+	parts      []section
+	selectJS   string
 }
 
 func (cmd shoppingCommand) script(loc string) string {
@@ -93,11 +94,16 @@ func (cmd shoppingCommand) script(loc string) string {
  if(!el || !visible(el) || !el.isConnected || !(el instanceof HTMLElement))return null;
  const indirect='form,a,label,input,select,textarea,summary,[contenteditable],[disabled],.disabled,[aria-disabled=true],[formaction],[popovertarget],[commandfor]';
  if(el.form || el.matches(indirect) || el.querySelector('label,a,button,input,select,textarea,summary')) return null;
+ const ancestors=[];
  for(let parent=elemeParent(el);parent;parent=elemeParent(parent)){
    if(parent.matches(indirect+',button,[role=button]'))return null;
+   // Clicks bubble; a safe child label cannot authorize a parent action.
+   if(linkedAction(parent))return null;
+   const labels=['aria-label','title','alt'].map(k=>elemeAttr(parent,k));
+   ancestors.push({labels,markers:elemeAttr(parent,'class')+' '+parent.id});
  }
  const info=JSON.parse((function(el){` + inspect + `})(el));
- return {el,payload:JSON.stringify({raw:{view,proof,details},info})};
+ return {el,payload:JSON.stringify({raw:{view,proof,details},info,ancestors})};
  };
  const before=probe();
  if (!before) return null;
@@ -149,6 +155,10 @@ func (s *shopping) act(ctx context.Context, p *shoppingPage, cmd shoppingCommand
 			return e
 		}
 		var checked struct {
+			Ancestors []struct {
+				Labels  []string
+				Markers string
+			}
 			Raw  observation
 			Info targetInfo
 		}
@@ -161,6 +171,19 @@ func (s *shopping) act(ctx context.Context, p *shoppingPage, cmd shoppingCommand
 		info := &checked.Info
 		if e = guardClick(kind, info); e != nil {
 			return e
+		}
+		for _, parent := range checked.Ancestors {
+			if submitClassRE.MatchString(parent.Markers) {
+				return shoppingError("human_confirmation_required")
+			}
+			for _, label := range append(parent.Labels, strings.Join(parent.Labels, "")) {
+				t := compactText(label)
+				if isGuardedLabel(t) || unsafeCheckoutRE.MatchString(t) || submitNearbyRE.MatchString(t) ||
+					strings.Contains(t, "买卡") || strings.Contains(t, "买券") || strings.Contains(t, "充值") ||
+					strings.Contains(t, "退款") || strings.Contains(t, "验证") {
+					return shoppingError("human_confirmation_required")
+				}
+			}
 		}
 		if kind == "restaurant" && info.SubmitVisible {
 			return shoppingError("human_confirmation_required")
@@ -175,6 +198,12 @@ func (s *shopping) act(ctx context.Context, p *shoppingPage, cmd shoppingCommand
 		}
 		if c.Err() != nil {
 			return c.Err()
+		}
+		if !cmd.validUntil.IsZero() {
+			now := s.now()
+			if !now.Before(cmd.validUntil) || serviceDay(now) != serviceDay(p.Captured) || now.Before(p.Captured) {
+				return shoppingError("slot_expired")
+			}
 		}
 		attempted = true
 		var applied bool

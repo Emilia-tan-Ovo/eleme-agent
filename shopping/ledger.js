@@ -59,7 +59,16 @@ function readCheckout(){
   const note=one(document,'.order-note .note-value,[aria-label="当前订单备注"]');
   const table=one(document,'.tableware,[aria-label="餐具选择"]');
   const option=elemeSquash(label(one(table,'.selected,[aria-checked=true]')));
-  const slot=elemeSquash(text(one(document,'.delivery-time,[aria-label="已选送达时间"]')));
+  const selectedTime=one(document,'.delivery-time,[aria-label="已选送达时间"]');
+  const slot=selectedTime&&!busy(selectedTime)&&!cancelledAmount(selectedTime)?elemeSquash(text(selectedTime)):'';
+  // Some pickers disappear BEFORE a separate Yes/No confirmation.
+  // A provisional summary underneath such a dialog is not a receipt.
+  const popup=all(document,'dialog,[role=dialog],[role=alertdialog],[aria-modal=true],.modal,.dialog,.popup')
+    .some(el=>!el.matches('.delivery-slots,[aria-label="预约送达时间"]') ||
+      all(el,'button,[role=button]').some(b=>!b.matches('.time-slot')));
+  const pendingTime=popup||all(document,'.delivery-slots,[aria-label="预约送达时间"]').some(busy) ||
+    all(document,'button,[role=button]').some(el=>/确认(?:预约|时段|送达时间|配送时间)|(?:预约|时段)确认/.test(
+      elemeSquash(text(el)+elemeAttr(el,'aria-label')+elemeAttr(el,'title'))));
   return {
     ledger:readLedger(document,false), entryRisk,
     noteKnown:!!note && !busy(note) && !all(note,'input,textarea,[contenteditable]').length,
@@ -68,6 +77,6 @@ function readCheckout(){
       /^(不需要餐具|无需餐具|不需要|[1-9]\d?份(?:餐具)?)$/.test(option) ? option :
       table.matches('[aria-required=true],.required') ? 'required' : 'unknown',
     slot:/^(尽快送达|\d{4}-\d\d-\d\d\d\d:\d\d[-–~至]\d\d:\d\d)$/.test(slot) ? slot.replace(/^(\d{4}-\d\d-\d\d)(\d\d:\d\d)[-–~至]/,'$1 $2–') : '',
-    blocked:all(document,'.required-missing,.selection-required,[aria-invalid=true]').length>0
+    blocked:pendingTime||all(document,'.required-missing,.selection-required,[aria-invalid=true]').length>0
   };
 }

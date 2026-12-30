@@ -69,3 +69,9 @@
 - `ready_for_review` 仅表示已核对、可以请本人检查；`blockers` 分列 `tableware_required`、`note_missing`、`address_changed`、`cart_unverified`、`unbalanced` 等待处理项。缺失基线、超过 15 分钟或备注和本地偏好冲突时不能称为就绪。不会在结算摘要中返回备注原文。
 
 若入口的辅助标签与「去结算」不一致则拒绝点击。应付正在加载时金额为空；已过时段标为 `delivery_elapsed`。`compare` 把已经观察到失效、离开结算页或超过当次有效期的旧报价标为 `historical_snapshot`；离线比较不会为了验证时效重新访问网页。
+
+## 按绝对日期预约
+
+在已展开的外送时段面板调用 `eleme_delivery_slots {"date":"2026-12-31"}`。只读已显示范围，时区 `Asia/Shanghai`。要有对应的日历日期；相对文案与该日期矛盾、同日重复或无法区分时停止，不点日期文字、不打开其他面板。列表给出起止时刻、净配送费、可选状态和可用的 `slot_ref`。例如 `disabled` 表示控件不可用，`elapsed` 已过时，`fee_unknown` 未知，`manual` 需要人处理。
+
+`eleme_set_delivery_slot {"slot_ref":"slot_…","checkout_version":"checkout_…"}` 只在同一门店、地址和已对平的结算页选择该档。过零点要重新读同一个**绝对日期**和新报价，不能重算“明天”。`TestShoppingSlots` 把周三的“明天”和周四的“今天”对到同一档，拒绝旧报价，选中 11:30–11:50 后核到配送费 120 分、应付 1698 分才报 `verified`。再选同档为 `unchanged`。若费用变化、含提交提示、回显矛盾或被遮挡，可能返回 `slot_unavailable`、`conflict` 或 `unknown`。先人工核对，不重试、不替换成尽快送达。

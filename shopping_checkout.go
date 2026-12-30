@@ -25,6 +25,7 @@ type checkoutFields struct {
 }
 
 type checkoutView struct {
+	nonDelivery     string
 	Source          string       `json:"source"`
 	Captured        time.Time    `json:"captured_at"`
 	Navigation      string       `json:"navigation"`
@@ -123,6 +124,7 @@ func (s *shopping) checkBill(p *shoppingPage, f checkoutFields, expected string)
 	r := &checkoutView{Source: "checkout", Captured: p.Captured, Navigation: "none",
 		Shop: p.Shop, Address: p.Address, Mode: p.Channel, Slot: f.Slot, Tableware: f.Tableware, Note: s.checkNote(f),
 		Bill: s.readBill(p.Shop.Ref, f.Ledger)}
+	r.nonDelivery = s.nonDeliveryTerms(f)
 	r.matchCart(p, s.lastCart, expected)
 	r.Blockers = append(r.Blockers, r.Bill.Missing...)
 	if start, _, valid := deliveryWindow(f.Slot); p.Channel == "unknown" || !valid && f.Slot != "尽快送达" {
@@ -162,6 +164,21 @@ func (s *shopping) checkBill(p *shoppingPage, f checkoutFields, expected string)
 	s.recordQuote(quote{Source: "checkout", Ref: r.Quote, Shop: p.Shop.Ref, Context: terms, Slot: r.Slot, Mode: r.Mode,
 		Captured: &r.Captured, Lines: pricedLines(r.Bill.Lines), Amount: r.Bill.Total, Unverified: append([]string{"payment"}, r.Blockers...)})
 	return r
+}
+
+// A change of delivery time can legitimately change delivery price and
+// the total, not a user's selections or unrelated charges.
+func (s *shopping) nonDeliveryTerms(f checkoutFields) string {
+	f.Slot = ""
+	f.Ledger.Total = nil
+	fees := f.Ledger.Fees
+	f.Ledger.Fees = nil
+	for _, fee := range fees {
+		if fee.Type != "配送费" && fee.Type != "实际配送费" {
+			f.Ledger.Fees = append(f.Ledger.Fees, fee)
+		}
+	}
+	return s.token("non_delivery", f)
 }
 
 func (s *shopping) checkout(ctx context.Context, a checkoutArgs) (any, error) {
