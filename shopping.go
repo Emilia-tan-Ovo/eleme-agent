@@ -47,6 +47,7 @@ func registerShopping(server *mcp.Server, b *BrowserManager) {
 	s := newShopping(b)
 	registerMenu(server, s)
 	registerCartUpdate(server, s)
+	registerOffers(server, s)
 	addShoppingTool(server, s, "status", "Read the current rendered context and obtain a local snapshot. No browser launch or navigation. Control and identity may be unknown.", func(ctx context.Context, _ emptyArgs) (any, error) {
 		return s.observe(ctx)
 	})
@@ -108,6 +109,7 @@ type cartLine struct {
 }
 
 type cartHint struct {
+	Mode     string `json:"mode"`
 	Gap      int    `json:"gap_fen"`
 	Discount int    `json:"discount_fen"`
 	Source   string `json:"source"`
@@ -130,6 +132,7 @@ type shopView struct {
 }
 
 type shoppingPage struct {
+	Channel       string `json:"delivery_mode,omitempty"`
 	document      string
 	gesture       float64
 	stamp         string

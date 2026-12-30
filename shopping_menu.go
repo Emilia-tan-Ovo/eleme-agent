@@ -40,6 +40,9 @@ type dishOption struct {
 }
 
 type menuItem struct {
+	Eligible     *bool         `json:"eligible"`
+	Exclusion    string        `json:"exclusion,omitempty"`
+	Addon        bool          `json:"addon,omitempty"`
 	Ref          string        `json:"item_ref,omitempty"`
 	Name         string        `json:"name"`
 	Spec         string        `json:"spec,omitempty"`
@@ -59,14 +62,19 @@ type rawDish struct {
 }
 
 type catalog struct {
-	Present   bool
-	Complete  bool
-	More      bool
-	Truncated bool
-	Items     []rawDish
+	OfferStamp string
+	Present    bool
+	Complete   bool
+	More       bool
+	Truncated  bool
+	Items      []rawDish
 }
 
-func menuSection(c *catalog) section { return section{menuJS + "return readMenu(menu);", c} }
+func menuSection(c *catalog) section {
+	return section{menuJS + `const list=readMenu(menu);
+ if(addons) list.items.push(...readMenu(addons).items);
+ return list;`, c}
+}
 
 func (s *shopping) menuContext(ctx context.Context) (*shoppingPage, catalog, error) {
 	var raw catalog
@@ -153,6 +161,9 @@ func (s *shopping) paginate(page *shoppingPage, c catalog, q menuArgs, kind stri
 	var matches []menuItem
 	missingCategory := false
 	for _, row := range c.Items {
+		if kind == "menu" && row.Addon {
+			continue
+		}
 		if q.Category != "" && row.Category == "" {
 			missingCategory = true
 		}

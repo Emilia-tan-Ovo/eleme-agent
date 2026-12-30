@@ -121,8 +121,8 @@ func concreteSKU(d *rawDish) bool {
 func quantityButton(key string, add bool) shoppingCommand {
 	selector := menuJS + "const key=" + literal(key) + ";\n"
 	if add {
-		selector += `const rows=menuRows(menu).filter(n=>identity(n,'data-sku-id')===key);
- if(rows.length!==1 || busy(menu))return null;
+		selector += `const rows=[...menuRows(menu),...menuRows(addons)].filter(n=>identity(n,'data-sku-id')===key);
+ if(rows.length!==1 || busy(menu) || busy(addons))return null;
  const controls=quantityButtons(rows[0],true);`
 	} else {
 		selector += `const rows=all(drawer,cartRowSelector).filter(n=>identity(n,'data-sku-id')===key);

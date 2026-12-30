@@ -88,6 +88,12 @@ const entry = all(footer, 'button,[role=button],.checkout,.checkout-btn,tiga-but
   .filter(el => /^(去结算|结算|去下单)$/.test(elemeSquash(text(el))));
 const regions = {menu:menu ? 'partial' : 'unknown', footer:'unknown', drawer:'unknown'};
 
+function deliveryMode(value) {
+  const s=elemeSquash(value);
+  if (/^(?:仅限?|限)?(?:到店)?(?:自取|自提)(?:专享|可用)?$/.test(s)) return 'pickup';
+  if (/^(?:仅限?|限)?(?:配送|外送|外卖)(?:专享|可用)?$/.test(s)) return 'delivery';
+  return 'unknown';
+}
 function readCart() {
   // Prices often style the fractional part separately. Join across an
   // explicit decimal point only, never across two adjacent digit runs.
@@ -108,8 +114,15 @@ function readCart() {
   for (const m of raw.matchAll(/再买\s*[¥￥]?\s*([\d.]+)\s*元?\s*再减\s*[¥￥]?\s*([\d.]+)(?![\d.]|\s*(?:分钟|折|%))/g)) {
     const gap=fen(m[1]), discount=fen(m[2]);
     if (hints.length===12) { truncated=true; break; }
-    if (gap!==null && discount!==null)
-      hints.push({gap_fen:gap,discount_fen:discount,source:'footer'});
+    if (gap!==null && discount!==null) {
+      // Normalize split scope labels, not amounts or adjacent numbers.
+      const prefix=elemeSquash(raw.slice(0,m.index)).match(/(自提|自取|到店|配送|外送|外卖)[:：]?$/);
+      // A suffix such as 不支持外送 must never qualify the following tier.
+      const scope=/不|除外|无效|不可用|未开放|禁用|仅限堂食/.test(footerText) ? 'unknown' :
+        prefix ? deliveryMode(prefix[1]) :
+        /自提|自取|到店|外送|外卖|堂食/.test(footerText) ? 'unknown' : deliveryMode(label(mode));
+      hints.push({gap_fen:gap,discount_fen:discount,source:'footer',mode:scope});
+    }
   }
   const checkout = entry.length===1 && footerText ? availability(entry[0]) : 'unknown';
   const missing = [];
@@ -187,6 +200,6 @@ const proof = {
   rows:all(drawer,cartRowSelector).slice(0,100).map(row=>identity(row,'data-sku-id'))
 };
 const login = all(document,'.login-required,.captcha,[aria-label="登录验证"]').length>0;
-const view = {shop:{name:label(shop)},regions,cart:readCart(),
+const view = {shop:{name:label(shop)},regions,cart:readCart(),delivery_mode:deliveryMode(label(mode)),
   login_required:login ? true : proof.account ? false : null,
   address:{alias:/^(家|公司|学校|办公室|宿舍)$/.test(alias) ? alias : ''}};
