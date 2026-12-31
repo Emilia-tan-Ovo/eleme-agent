@@ -174,6 +174,7 @@ type shoppingPage struct {
 	document      string
 	recipient     string
 	gesture       float64
+	mouseSequence int
 	stamp         string
 	cartDigest    string
 	Snapshot      string      `json:"snapshot,omitempty"`
@@ -253,7 +254,7 @@ func (s *shopping) read(ctx context.Context, controlsOnly bool, parts ...section
 		page.stamp = s.token("rendered", location, raw)
 		// Compare the same evidence on either side of a click, including
 		// changed address text without a stable address ID. Never publish it.
-		page.recipient = s.token("recipient", raw.Proof.Account, raw.Proof.Address, raw.Proof.AddressText)
+		page.recipient = s.token("recipient", raw.Proof.recipient())
 		page.tab = string(chromedp.FromContext(ctx).Target.TargetID)
 		page.Kind = kind
 		page.Source = "rendered"

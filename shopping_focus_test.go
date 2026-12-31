@@ -436,3 +436,62 @@ func TestObserveMenuRecheck(t *testing.T) {
 		t.Fatal("stale control was clicked")
 	}
 }
+
+// Model a merchant which acknowledges the tap before updating its basket.
+// Waiting is for the first tap, never permission to dispatch another one.
+func TestObserveMenuLateCount(t *testing.T) {
+	site, b := startFake(t, "--disable-crashpad-for-testing")
+	c := connectShopping(t, b)
+	const path = "/shop/index"
+	const anonymousAddress = `<div class="delivery-address">样例地点</div>`
+	for _, tc := range []struct {
+		name, header, change, effect string
+		count                        any
+	}{
+		{"anonymous", "", "", "count_increased", 1},
+		{"existing activity marker", `<script>window.__elemeShoppingActivity={at:-1e9}</script>`, "", "count_increased", 1},
+		{"early gesture", `<script>document.addEventListener('click',()=>setTimeout(()=>{
+			window.__elemeShoppingActivity.at=performance.now();
+		},180))</script>`, "", "unknown", nil},
+		{"second press before first read", `<script>document.addEventListener('click',()=>setTimeout(()=>{
+			const a=window.__elemeShoppingActivity;a.sequence++;a.mouseAt=a.at=performance.now();
+		},180))</script>`, "", "unknown", nil},
+		{"text only address", anonymousAddress, "", "count_increased", 1},
+		{"same account", addressHeader, "", "count_increased", 1},
+		{"changed account", addressHeader, `document.querySelector('.current-account').dataset.accountId='other'`, "unknown", nil},
+		{"changed address", anonymousAddress, `document.querySelector('.delivery-address').textContent='别处'`, "unknown", nil},
+		{"changed page", "", `history.pushState(null,'','?next')`, "unknown", nil},
+		{"changed branch", "", `document.querySelector('.shic2-shop-name').innerText='其他店'`, "unknown", nil},
+		{"changed mode", "", `document.querySelector('.delivery-switch__item').textContent='到店自取'`, "unknown", nil},
+		{"another gesture", "", `window.__elemeShoppingActivity.at=performance.now()`, "unknown", nil},
+		{"challenge", "", `document.body.insertAdjacentHTML('beforeend','<div class="captcha">验证</div>')`, "challenge", nil},
+		{"still empty", "", "return", "unknown", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			site.set(path, tc.header+focusMenu(focusCard(focusMeal, focusAdd))+`<script>
+				document.querySelector('.menuItem [role=button]').onclick=()=>{
+					setTimeout(()=>{
+						`+tc.change+`;
+						document.querySelector('.cart__wrapper').outerHTML=`+literal(previewSelected)+`;
+					},1000);
+				};
+			</script>`)
+			b.mustOpen(t, site.url(path))
+			before := site.requestCount()
+			ref := c.call(t, "observe_page", focusArgs()).rows(t, "interactive", 1)[0].ref(t, "ref")
+			args := result{"ref": ref}
+			r := c.call(t, "click_element", args)
+			if tc.effect == "challenge" {
+				r.check(t, "error.code", "human_confirmation_required")
+			} else {
+				r.check(t, "ok", true)
+				r.check(t, "effect", tc.effect)
+				r.check(t, "cart_count", tc.count)
+			}
+			c.call(t, "click_element", args).check(t, "error.code", "stale_ref")
+			if before != site.requestCount() || b.eval(t, "taps") != "1" {
+				t.Fatal("extra request or click")
+			}
+		})
+	}
+}

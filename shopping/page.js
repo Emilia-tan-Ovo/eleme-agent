@@ -247,21 +247,28 @@ const account = one(document,'.current-account[data-account-id],[aria-label="当
 const merchant = shop && shop.closest('header[data-shop-id],.shop-header[data-shop-id],[data-shop-id].shop-name,[data-shop-id].restaurant-name');
 const alias = label(one(address,'.address-alias,.address-tag'));
 const mode = controlsOnly ? null : one(document,'[aria-selected=true].delivery-mode,.current-delivery-mode');
-// Passive timestamp only. Never retain the event, input value or key.
-if (!window.__elemeShoppingActivity) {
-  const touched={at:-1e9};
+// Count trusted activity starting before dispatch, including the gap before
+// the first receipt. Never retain the event, target, input value or key.
+const previousActivity=window.__elemeShoppingActivity;
+if (!Number.isSafeInteger(previousActivity?.sequence)) {
+  // A page opened with an older MCP may already track the last timestamp.
+  const touched={at:Number.isFinite(previousActivity?.at)?previousActivity.at:-1e9,sequence:0,mouseAt:null};
   window.__elemeShoppingActivity=touched;
   for (const type of ['pointerdown','touchstart','keydown','input','wheel']) {
-    window.addEventListener(type,e=>{if(e.isTrusted)touched.at=performance.now();},
-      {capture:true,passive:true});
+    window.addEventListener(type,e=>{
+      if(!e.isTrusted)return;
+      touched.at=performance.now();
+      touched.sequence++;
+      touched.mouseAt=type==='pointerdown' && e.pointerType==='mouse' && e.button===0?touched.at:null;
+    },{capture:true,passive:true});
   }
 }
-const gesture=window.__elemeShoppingActivity.at;
+const {at:gesture,sequence,mouseAt}=window.__elemeShoppingActivity;
 const active=elemeActiveElement();
+const editing=!!(active && (active.matches('input,textarea,select,iframe') || active.isContentEditable));
 const proof = {
   document:String(performance.timeOrigin)+'/'+(window.navigation?.currentEntry?.id || location.pathname),
-  gesture, busy:performance.now()-gesture<1500 || !!(active &&
-    (active.matches('input,textarea,select,iframe') || active.isContentEditable)),
+  gesture, sequence, mouse:!editing && mouseAt===gesture, busy:performance.now()-gesture<1500 || editing,
   account:identity(account,'data-account-id'),
   address:identity(address,'data-address-id'),addressText:text(address),
   shop:identity(merchant,'data-shop-id'),

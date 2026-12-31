@@ -228,3 +228,74 @@ func TestShoppingH5PrivateBill(t *testing.T) {
 		})
 	}
 }
+
+func TestShoppingH5BookingEstimate(t *testing.T) {
+	site, b := startFake(t, "--disable-crashpad-for-testing")
+	c := connectShopping(t, b)
+	const path = "/checkout/index"
+	const original = `<div class="checkout-delivey-time__text">选择送达时间</div>`
+	const tab = `<div class="checkout-tab"><div class="checkout-tab__btn-active">外卖配送</div><div>到店自取</div></div>`
+	const now = `<div class="checkout-delivery-time-booking-2side booking_select_one"><div class="checkout-delivery-time-booking-side">
+		<div class="checkout-delivery-time-booking-side_title">立即送出</div>
+		<div class="checkout-delivery-time-booking-side_content"><span class="checkout-delivery-time-booking-side_subtitle">预计 11:25-11:40 送达</span></div>
+	</div></div>`
+	const later = `<div class="checkout-delivery-time-booking-2side"><div class="checkout-delivery-time-booking-side">
+		<div class="checkout-delivery-time-booking-side_title">预约配送</div>
+		<div class="checkout-delivery-time-booking-side_content"><span class="checkout-delivery-time-booking-side_subtitle">选择时间</span></div>
+	</div></div>`
+	const pair = `<div class="checkout-delivery-time-booking-group_body">` + now + later + `</div>`
+	const panelClass = `class="checkout-delivery-time-booking-side"`
+	tabPanel := func(option, selected string) string {
+		return strings.Replace(option, panelClass, panelClass+` role="tab" aria-selected="`+selected+`"`, 1)
+	}
+	page := strings.NewReplacer(original, pair, tab, "").Replace(h5BillFixture)
+	site.set(path, page)
+	b.mustOpen(t, site.url(path))
+	before := site.requestCount()
+	for _, tc := range []struct {
+		name, from, to string
+		want           any
+	}{
+		{"immediate", pair, pair, "预计11:25-11:40送达"},
+		{"panel mismatch", now + later, tabPanel(now, "false") + tabPanel(later, "true"), nil},
+		{"panel inactive", now, tabPanel(now, "false"), nil},
+		{"other panel selected", later, tabPanel(later, "true"), nil},
+		{"panels agree", now + later, tabPanel(now, "true") + tabPanel(later, "false"), "预计11:25-11:40送达"},
+		{"page pickup indicator", `<div class="chk-body">`, `<div class="current-delivery-mode">到店自取</div><div class="chk-body">`, nil},
+		{"reversed", now + later, later + now, "预计11:25-11:40送达"},
+		{"no selection", "booking_select_one", "", nil},
+		{"selected booking", now + later, strings.Replace(now, "booking_select_one", "", 1) + strings.Replace(later, `2side"`, `2side booking_select_one"`, 1), nil},
+		{"double selection", later, strings.Replace(later, `2side"`, `2side booking_select_one"`, 1), nil},
+		{"two groups", pair, pair + pair, nil},
+		{"duplicate immediate", now, now + now, nil},
+		{"old prompt", pair, original + pair, nil},
+		{"pickup", pair, strings.Replace(tab, "外卖配送", "到店自取", 1) + pair, nil},
+		{"other pickup marker", pair, `<span class="current-delivery-mode">自取</span>` + pair, nil},
+		{"competing modes", pair, tab + strings.Replace(tab, "外卖配送", "到店自取", 1) + pair, nil},
+		{"competing booking", "booking_select_one", "booking_select_one booking_select_two", nil},
+		{"disabled booking", "booking_select_one", "booking_select_one disabled", nil},
+		{"competing current", later, strings.Replace(later, `2side"`, `2side" aria-current="true"`, 1), nil},
+		{"same delivery", pair, tab + pair, "预计11:25-11:40送达"},
+		{"unknown title", "立即送出", "超时赔付", nil},
+		{"insurance", "预计 11:25-11:40 送达", "超过11:25-11:40送达起赔", nil},
+		{"decorative negation", "预计 11:25-11:40 送达", `<span aria-hidden="true">非</span>预计 11:25-11:40 送达`, nil},
+		{"old estimate", "预计 11:25-11:40 送达", `<s>预计 11:25-11:40 送达</s>`, nil},
+		{"time out of range", "11:40", "11:71", nil},
+		{"wrong side", now + later, strings.Replace(now, "预计 11:25-11:40 送达", "", 1) + strings.Replace(later, "选择时间", "预计 11:25-11:40 送达", 1), nil},
+		{"conflicting selection", "booking_select_one\"", `booking_select_one" aria-selected="false"`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b.eval(t, `document.body.innerHTML=`+literal(strings.Replace(page, tc.from, tc.to, 1)))
+			r := c.call(t, "checkout", result{"mode": "inspect"})
+			r.check(t, "delivery_estimate", tc.want)
+			r.check(t, "delivery_time", nil)
+			r.check(t, "read_only", true)
+			r.check(t, "ready_for_review", false)
+			r.check(t, "bill.total_fen", 1550)
+			r.check(t, "quote_ref", nil)
+		})
+	}
+	if before != site.requestCount() {
+		t.Fatal("reading the estimate requested another page")
+	}
+}

@@ -111,7 +111,7 @@ func (s *shopping) browse(ctx context.Context, req browseRequest) (*shoppingPage
 		*req.deals = offerPanelView{Partial: true, Rules: preview.Rules}
 	}
 	return &shoppingPage{
-		tab: p.tab, document: p.document, recipient: p.recipient,
+		tab: p.tab, document: p.document, recipient: p.recipient, mouseSequence: p.mouseSequence,
 		ReadOnly: true, Source: p.Source, Kind: p.Kind, Captured: p.Captured, Control: p.Control,
 		LoginRequired: p.LoginRequired, Shop: shopView{Name: preview.Name}, Channel: preview.Channel,
 		Regions: preview.Regions, Cart: preview.Cart,

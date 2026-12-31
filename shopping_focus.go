@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -95,7 +94,9 @@ func (s *shopping) clickMenuControl(ctx context.Context, ref string) (any, error
 	if pick == nil || pick.ref != ref || s.now().Sub(pick.at) > time.Minute {
 		return nil, shoppingError("stale_ref")
 	}
-	var tab, document, recipient string
+	var tab, document string
+	var recipient [3]string
+	var expectedPress int
 	message, err := s.browser.clickObserved(ctx, ref, "restaurant", func() (*targetInfo, error) {
 		var d menuProbe
 		r, err := s.read(ctx, false, pick.probe(true, &d))
@@ -126,7 +127,10 @@ func (s *shopping) clickMenuControl(ctx context.Context, ref string) (any, error
 		if err := guardShoppingTarget(p.Kind, d.Target, d.Ancestors); err != nil {
 			return nil, err
 		}
-		tab, document, recipient = p.tab, r.Proof.Document, p.recipient
+		tab, document, recipient = p.tab, r.Proof.Document, r.Proof.recipient()
+		// Allow just the primary mouse press we are about to dispatch.
+		// Taking a baseline after clickObserved would miss earlier input.
+		expectedPress = r.Proof.Sequence + 1
 		return d.Target, nil
 	})
 	if err != nil {
@@ -135,16 +139,41 @@ func (s *shopping) clickMenuControl(ctx context.Context, ref string) (any, error
 	// Report only a re-observed count, never infer the SKU or a successful
 	// change from dispatch. This is not a checkout or cart version.
 	out := map[string]any{"ok": true, "message": message, "cart_count": nil, "effect": "unknown"}
-	p, err := s.browse(ctx, browseRequest{})
-	var action *ActionError
-	if (errors.As(err, &action) && action.Code == "human_confirmation_required") || (p != nil && p.Kind == "login") {
-		return nil, &ActionError{Code: "human_confirmation_required", Message: "已点击一次加购，效果未核实。请本人检查页面并完成验证，不要重试加购。"}
-	}
-	if err == nil && p.ReadOnly && p.Kind == "restaurant" && p.Shop.Name == pick.args.ShopName &&
-		p.tab == tab && p.document == document && p.recipient == recipient && p.Channel == "delivery" {
+	// The click may finish before the H5 basket updates. Use the same
+	// bounded local read-back as cart_update, only while we still see
+	// this empty cart. No menu scan, navigation, or second dispatch.
+	err = readBack(ctx, func() (bool, error) {
+		// An anonymous observation rotates the session key. Compare with
+		// the key used by this read, without pinning the previous key.
+		expected := s.token("recipient", recipient)
+		p, e := s.browse(ctx, browseRequest{})
+		if e != nil {
+			return true, e
+		}
+		if p.Kind == "login" {
+			return true, shoppingError("human_confirmation_required")
+		}
+		if !p.ReadOnly || p.Kind != "restaurant" || p.Shop.Name != pick.args.ShopName ||
+			p.Captured.Before(pick.at) || serviceDay(p.Captured) != serviceDay(pick.at) ||
+			p.tab != tab || p.document != document || p.recipient != expected || p.Channel != "delivery" ||
+			p.mouseSequence != expectedPress {
+			return true, nil
+		}
+		if p.Cart.Count != nil && *p.Cart.Count == 0 && p.Cart.Coverage == "empty" {
+			return false, nil
+		}
 		out["cart_count"] = p.Cart.Count
 		if p.Cart.Count != nil && *p.Cart.Count == 1 {
 			out["effect"] = "count_increased"
+		}
+		return true, nil
+	})
+	if err != nil {
+		switch code := shoppingCode(err); code {
+		case "human_confirmation_required":
+			return nil, &ActionError{Code: code, Message: "已点击一次加购，效果未核实。请本人检查页面并完成验证，不要重试加购。"}
+		case "result_unknown":
+			out["cart_count"] = 0 // only a continuously observed empty cart times out
 		}
 	}
 	if out["effect"] == "unknown" {

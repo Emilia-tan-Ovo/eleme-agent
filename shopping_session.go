@@ -24,6 +24,8 @@ type addressView struct {
 type pageProof struct {
 	Document    string
 	Gesture     float64
+	Sequence    int
+	Mouse       bool
 	Busy        bool
 	Account     string
 	AddressText string
@@ -31,6 +33,12 @@ type pageProof struct {
 	Shop        string
 	Mode        string
 	Rows        []string
+}
+
+// For comparison within a single in-flight interaction only. Session
+// memory and MCP responses must never retain these cleartext fields.
+func (p pageProof) recipient() [3]string {
+	return [3]string{p.Account, p.Address, p.AddressText}
 }
 
 type observation struct {
@@ -140,6 +148,9 @@ func (s *shopping) observePage(ctx context.Context, controlsOnly bool, parts ...
 	}
 	p.document = proof.Document
 	p.gesture = proof.Gesture
+	if proof.Mouse {
+		p.mouseSequence = proof.Sequence
+	}
 	if p.LoginRequired != nil && *p.LoginRequired {
 		s.forget()
 		return &shoppingPage{Source: p.Source, Kind: "login", LoginRequired: new(true), Control: "user", Captured: p.Captured}, nil

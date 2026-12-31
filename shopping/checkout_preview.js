@@ -91,7 +91,41 @@ const mode=selected==='外卖配送'?'delivery':deliveryMode(selected);
 const ware=elemeSquash(amount(one(root,'.tableware__content333')));
 const table=/^您已在店内选择「(无需餐具|不需要餐具|[1-9]\d?份餐具)」$/.exec(ware);
 const fallback=/^您已默认「(需要餐具|无需餐具|不需要餐具|[1-9]\d?份餐具)」$/.exec(ware);
-const prompt=elemeSquash(amount(one(root,'.checkout-delivey-time__text')));
+// Some layouts show two sides, "立即送出" and "预约配送", rather
+// than the original time field. An ETA belongs only to the selected
+// immediate side, never to insurance copy or a reservation option.
+function deliveryText() {
+  const original=all(root,'.checkout-delivey-time__text');
+  const groups=all(root,'.checkout-delivery-time-booking-group_body');
+  if(!groups.length)return original.length===1?elemeSquash(amount(original[0])):'';
+  if(original.length || groups.length!==1 || busy(groups[0]))return '';
+  const modes=all(document,'.checkout-tab__btn-active,.current-delivery-mode,.delivery-mode[aria-selected=true]');
+  if(modes.some(el=>{
+    const value=caption(el);
+    return value!=='外卖配送' && deliveryMode(value)!=='delivery';
+  }))return '';
+  const group=groups[0], side='.checkout-delivery-time-booking-2side';
+  const options=all(group,side);
+  const current=one(group,side+'.booking_select_one');
+  if(!current || options.length!==2)return '';
+  const other=options.find(n=>n!==current);
+  if(elemeInside(other,current) || elemeInside(current,other))return '';
+  // A stale selection class on a wrapper must not win over the actual
+  // tabs inside. Check both sides for contradicting visible state.
+  const inactive='.disabled,[disabled],[aria-disabled=true i],[aria-selected=false i],[aria-checked=false i],[aria-current=false i],.booking_select_two';
+  const chosen='[aria-selected=true i],[aria-checked=true i],[aria-current=true i],.active,.selected,.booking_select_two,.booking_select_one';
+  if(current.matches(inactive) || pricingElements(current,inactive).length ||
+     other.matches(chosen) || pricingElements(other,chosen).length)return '';
+  const panel=one(current,'.checkout-delivery-time-booking-side');
+  const title=one(panel,'.checkout-delivery-time-booking-side_title');
+  const content=one(panel,'.checkout-delivery-time-booking-side_content');
+  const subtitle=one(content,'.checkout-delivery-time-booking-side_subtitle');
+  const value=elemeSquash(amount(subtitle));
+  if(elemeSquash(amount(title))!=='立即送出' || elemeSquash(amount(content))!==value ||
+     elemeSquash(amount(current))!=='立即送出'+value)return '';
+  return value;
+}
+const prompt=deliveryText();
 const eta=/^预计(?:[01]\d|2[0-3]):[0-5]\d(?:[-–至~](?:[01]\d|2[0-3]):[0-5]\d)?送达$/.test(prompt);
 const starts=new Set(all(root,'.announcement-swiper-item').filter(n=>!cancelledAmount(n))
   .map(caption).filter(t=>/^(?:[01]\d|2[0-3]):[0-5]\d\s*开始配送$/.test(t)));
