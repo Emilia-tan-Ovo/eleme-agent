@@ -970,10 +970,8 @@ func pageTabs(t *testing.T, b *BrowserManager) (urls []string) {
 // A new tab used to cover the payment page, and stayed empty.
 func TestPaymentIsNotCoveredByATab(t *testing.T) {
 	t.Parallel()
-	site, b := startFake(t, "--host-resolver-rules=MAP *.alipay.com 127.0.0.1")
+	site, b, provider := fakeCashier(t)
 	ctx := context.Background()
-	provider := strings.Replace(site.url("/cashier/index"), "127.0.0.1", "cashier.alipay.com", 1)
-	site.set("/cashier/index", "<div>输入支付密码</div>")
 
 	// An unused tab is taken over instead of adding one more.
 	b.mustOpen(t, "about:blank")

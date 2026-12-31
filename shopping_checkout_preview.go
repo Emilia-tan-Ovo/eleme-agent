@@ -11,6 +11,7 @@ var checkoutPreviewJS string
 type checkoutPreview struct {
 	Challenge, Partial                    bool
 	Name, Mode, Prompt, Notice, Tableware string
+	Estimate, TablewareDefault            string
 	Bill                                  shoppingBill
 }
 
@@ -55,6 +56,7 @@ func (v *checkoutPreview) view(p *shoppingPage, conflict bool) *checkoutView {
 	}
 	r := &checkoutView{ReadOnly: true, Source: "checkout", Navigation: "none", Captured: p.Captured,
 		Shop: shopView{Name: v.Name}, Mode: v.Mode, DeliveryPrompt: v.Prompt, DeliveryNotice: v.Notice,
+		DeliveryEstimate: v.Estimate, TablewareDefault: v.TablewareDefault,
 		Tableware: v.Tableware, Note: "unknown", Bill: b,
 		Blockers: []string{"context_unverified", "cart_unverified", "delivery_unverified", "note_unknown"}}
 	if conflict {

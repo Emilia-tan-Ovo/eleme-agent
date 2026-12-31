@@ -25,27 +25,29 @@ type checkoutFields struct {
 }
 
 type checkoutView struct {
-	nonDelivery     string
-	ReadOnly        bool         `json:"read_only,omitempty"`
-	DeliveryPrompt  string       `json:"delivery_prompt,omitempty"`
-	DeliveryNotice  string       `json:"delivery_notice,omitempty"`
-	Source          string       `json:"source"`
-	Captured        time.Time    `json:"captured_at"`
-	Navigation      string       `json:"navigation"`
-	Version         string       `json:"checkout_version,omitempty"`
-	Quote           string       `json:"quote_ref,omitempty"`
-	PreviousExpired bool         `json:"previous_quote_expired,omitempty"`
-	Shop            shopView     `json:"shop"`
-	Address         addressView  `json:"address"`
-	AddressMatch    *bool        `json:"address_match"`
-	CartMatch       *bool        `json:"cart_match"`
-	Mode            string       `json:"delivery_mode"`
-	Slot            string       `json:"delivery_time,omitempty"`
-	Tableware       string       `json:"tableware"`
-	Note            string       `json:"note"`
-	Bill            shoppingBill `json:"bill"`
-	Blockers        []string     `json:"blockers"`
-	Ready           bool         `json:"ready_for_review"`
+	nonDelivery      string
+	ReadOnly         bool         `json:"read_only,omitempty"`
+	DeliveryPrompt   string       `json:"delivery_prompt,omitempty"`
+	DeliveryNotice   string       `json:"delivery_notice,omitempty"`
+	DeliveryEstimate string       `json:"delivery_estimate,omitempty"`
+	TablewareDefault string       `json:"tableware_default,omitempty"`
+	Source           string       `json:"source"`
+	Captured         time.Time    `json:"captured_at"`
+	Navigation       string       `json:"navigation"`
+	Version          string       `json:"checkout_version,omitempty"`
+	Quote            string       `json:"quote_ref,omitempty"`
+	PreviousExpired  bool         `json:"previous_quote_expired,omitempty"`
+	Shop             shopView     `json:"shop"`
+	Address          addressView  `json:"address"`
+	AddressMatch     *bool        `json:"address_match"`
+	CartMatch        *bool        `json:"cart_match"`
+	Mode             string       `json:"delivery_mode"`
+	Slot             string       `json:"delivery_time,omitempty"`
+	Tableware        string       `json:"tableware"`
+	Note             string       `json:"note"`
+	Bill             shoppingBill `json:"bill"`
+	Blockers         []string     `json:"blockers"`
+	Ready            bool         `json:"ready_for_review"`
 }
 
 func ledgerPart(dst *checkoutFields) section {

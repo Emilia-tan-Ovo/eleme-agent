@@ -66,6 +66,7 @@ type quantityChange struct {
 // Nothing retained here contains the merchant's IDs or raw account/address
 // data. The key is regenerated at each session or observed account boundary.
 type shoppingMemory struct {
+	pick          *menuPick
 	targets       map[string]string
 	tracks        map[string]trackCursor
 	reorders      map[string]string
@@ -113,6 +114,17 @@ func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage
 	return s.observePage(ctx, false, parts...)
 }
 
+// An observed account boundary also retires offline quotes. This applies
+// even when a pre-click probe rejects the target and no click happens.
+func (s *shopping) observeAccount(id string) {
+	if id == "" || (s.account != "" && s.account != s.token("account", id)) {
+		s.forget()
+	}
+	if id != "" {
+		s.account = s.token("account", id)
+	}
+}
+
 func (s *shopping) observePage(ctx context.Context, controlsOnly bool, parts ...section) (*shoppingPage, error) {
 	// Only a balanced, freshly observed checkout can reaffirm its quote.
 	s.currentQuote = ""
@@ -132,12 +144,7 @@ func (s *shopping) observePage(ctx context.Context, controlsOnly bool, parts ...
 		s.forget()
 		return &shoppingPage{Source: p.Source, Kind: "login", LoginRequired: new(true), Control: "user", Captured: p.Captured}, nil
 	}
-	if proof.Account == "" || (s.account != "" && s.account != s.token("account", proof.Account)) {
-		s.forget()
-	}
-	if proof.Account != "" {
-		s.account = s.token("account", proof.Account)
-	}
+	s.observeAccount(proof.Account)
 	// Footer navigation invalidates stale quotes and account state, but
 	// must not turn an intentionally omitted cart into a new baseline.
 	if controlsOnly {

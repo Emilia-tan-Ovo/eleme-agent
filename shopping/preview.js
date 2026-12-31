@@ -1,27 +1,60 @@
 // Read the rendered shop, never the page's data-* payloads or historical
-// "buy again" tiles. This section is not part of the action probe.
+// "buy again" tiles. No shop or SKU identities are derived here.
 if (login || shop || proof.shop || menu || drawer || footers.length) return null;
 const root=one(document,'.ele-takeout-index');
 const page=one(root,'.page-shop');
 const header=one(page,'.shop-header__info');
 const name=caption(one(header,'.shic2-shop-name'));
 if (!name || busy(header)) return null;
-const channel=deliveryMode(caption(one(one(header,'.shop-delivery-switch'),'.delivery-switch__item.active')));
 const catalog=one(page,'.menu__content');
 const basket=one(root,'.shop__cart');
 const bar=one(basket,'.cart__wrapper');
 const promo=one(basket,'.cart__promotion__wrapper');
-const sheet=one(basket,'.cart__menu');
+const sheets=all(root,'.cart__menu');
+const sheet=sheets.length===1 && elemeInside(basket,sheets[0])?sheets[0]:null;
 const coverage={menu:catalog?'partial':'unknown',footer:'unknown',drawer:'unknown'};
+
+// Prefer a selected switch. Some H5 shops have no switch at all: only
+// accept a named delivery service with its own ETA and an active delivery
+// fee in the same cart. A promotional tag or absent pickup tab cannot
+// establish a delivery channel. This never selects or changes a mode.
+function previewMode(cart) {
+  const tabs=one(document,'.shop-delivery-switch');
+  const selected='.current-delivery-mode,[aria-selected=true].delivery-mode,'+
+    '.delivery-switch__item.active,.delivery-switch__item[aria-selected=true]';
+  if(tabs && elemeInside(header,tabs)){
+    const active=one(tabs,'.delivery-switch__item.active');
+    const mode=deliveryMode(caption(active));
+    // Unselected pickup offers may coexist with delivery. Only current
+    // mode markers count, and all of them must agree with this switch.
+    return all(document,selected).every(el=>deliveryMode(caption(el))===mode)?mode:'unknown';
+  }
+  if(!(cart.delivery_fen===0 || cart.delivery_estimate_fen>0) ||
+     all(document,'.shop-delivery-switch,.delivery-switch__item,'+selected).length)
+    return 'unknown';
+  if([header,bar].some(n=>/自取|自提|到店取|堂食/.test(elemeSquash(renderedText(n,null,{visual:true})))))
+    return 'unknown';
+  const info=all(header,'.shic2-info-item').filter(row=>
+    /^(加速配送|商家配送|平台配送|蜂鸟专送|蜂鸟快送|外卖配送)$/.test(amount(one(row,'.shic2-info-item-name'))));
+  const eta=info.length===1 && amount(one(info[0],'.shic2-info-item-value'));
+  return /^(?:约|预计)?[1-9]\d{0,2}分钟(?:送达)?$/.test(eta)?'delivery':'unknown';
+}
 
 function listedPrice(el) {
   if (!consistent(el) || busy(el)) return {};
   // Ignore only the separate original-price field, not arbitrary struck
   // nodes. In particular 21 + ".90" is 21.90, while 21 + "90" is ambiguous.
-  let invalid=false;
+  let invalid=false,excluded=false;
   for(let n=el;n;n=elemeParent(n)) if(struck(n)) return {};
   const raw=renderedText(el,n=>{if(struck(n))invalid=true;},{
-    exclude:n=>n.matches('.menuItem--info-originalPrice'),visual:true
+    exclude:n=>{
+      if(!n.matches('.menuItem--info-originalPrice'))return false;
+      if(!visible(n) && getComputedStyle(n).display!=='contents')return true;
+      const old=consistent(n) && /^(?:原价\s*)?[¥￥]\s*([\d.]+)\s*元?$/.exec(text(n).replace(/(\d)\s*\.\s*(?=\d)/g,'$1.'));
+      if(excluded || !old || fen(old[1])===null)invalid=true;
+      excluded=true;
+      return true;
+    },visual:true
   }).replace(/(\d)\s*\.\s*(?=\d)/g,'$1.');
   const m=/^[¥￥]\s*([\d.]+)\s*元?\s*(起)?$/.exec(raw);
   return !invalid && m ? {value:fen(m[1]),from:!!m[2]} : {};
@@ -95,7 +128,7 @@ function readHints(c) {
 
 function readBasket() {
   const c={coverage:'unknown',checkout_entry:'unknown',missing:['identity_unverified'],lines:[],hints:[]};
-  if(!bar || busy(bar) || busy(sheet))return c;
+  if(!bar || busy(bar) || (sheets.length && !sheet) || busy(sheet))return c;
   coverage.footer='partial';
   const button=one(bar,'.cart__settle');
   const settle=elemeSquash(caption(button));
@@ -107,7 +140,10 @@ function readBasket() {
   }
   const delivery=one(bar,'.cart__delivery');
   const charge=one(delivery,'.cart__delivery--text:not(.cart__delivery_delete)');
-  if(amount(charge)==='免配送费') c.delivery_fen=0;
+  const shipping=amount(charge);
+  if(shipping==='免配送费') c.delivery_fen=0;
+  const estimate=/^另需配送费约\s*[¥￥]\s*([\d.]+)$/.exec(shipping);
+  if(estimate)c.delivery_estimate_fen=fen(estimate[1]);
   // Distinct labels, not two discounts to add together. A progress
   // milestone may render the same figure in two overlapping layers.
   const total=/^共优惠\s*[¥￥]\s*([\d.]+)\s*元?$/.exec(amount(one(delivery,'.cart__delivery--promotion')));
@@ -120,7 +156,8 @@ function readBasket() {
   const counts=all(bar,'.cart__selected_number');
   const unselected=one(bar,'.cart__unselected_tip');
   const selected=one(bar,'.cart__selected');
-  if(unselected && !sheet && !selected && !counts.length && one(bar,'.cart__circle.disable') &&
+  if(unselected && !sheet && !counts.length && !all(bar,'.cart__selected,.cart__circle.enable').length &&
+      one(bar,'.cart__circle.disable') &&
       money(unselected)===0) {
     c.count=c.subtotal_fen=0;
     coverage.drawer=c.coverage='empty';
@@ -171,5 +208,8 @@ function readRules() {
   return rules;
 }
 
-return {name,channel,regions:coverage,cart:readBasket(),
-  menu:addonWindow?readAddons(addonWindow):wantMenu?readCards():undefined,rules:wantDeals?readRules():undefined};
+function readPreview({wantMenu,wantDeals,addonWindow}) {
+  const cart=readBasket();
+  return {name,channel:previewMode(cart),regions:coverage,cart,
+    menu:addonWindow?readAddons(addonWindow):wantMenu?readCards():undefined,rules:wantDeals?readRules():undefined};
+}

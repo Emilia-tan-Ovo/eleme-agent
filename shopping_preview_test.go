@@ -42,6 +42,28 @@ const previewDrawer = `<div class="cart__menu">
 
 const previewEnd = `</div></div></div><script>window.taps=0;document.addEventListener('click',()=>window.taps++)</script>`
 
+func TestShoppingH5DeliveryEstimate(t *testing.T) {
+	site, b := startFake(t, "--disable-crashpad-for-testing")
+	c := connectShopping(t, b)
+	for _, tc := range []struct {
+		label string
+		want  any
+	}{
+		{"另需配送费约¥0.7", 70},
+		{"另需配送费约¥<span>1</span><b>.20</b>", 120},
+		{"另需配送费约¥<s>3.9</s>", nil},
+		{"另需配送费约¥0.7起", nil},
+		{"另需配送费约¥0.7 返¥1", nil},
+	} {
+		site.set("/shop/index", previewHeader+previewBar+strings.Replace(previewSelected, "免配送费", tc.label, 1)+previewEnd)
+		b.mustOpen(t, site.url("/shop/index"))
+		cart := c.call(t, "cart", nil)
+		cart.check(t, "cart.delivery_estimate_fen", tc.want)
+		cart.check(t, "cart.delivery_fen", nil)
+		cart.check(t, "cart.estimated_fen", 0)
+	}
+}
+
 func TestShoppingH5Preview(t *testing.T) {
 	site, b := startFake(t, "--disable-crashpad-for-testing")
 	c := connectShopping(t, b)

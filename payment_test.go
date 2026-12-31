@@ -114,15 +114,30 @@ func TestAskPaymentFlags(t *testing.T) {
 	}
 }
 
+// Keep the provider on a different origin but entirely on loopback. An
+// HTTP mock on a real payment domain can time out before any protection
+// (including GoBack) is exercised. Check both host policies without
+// navigating to a real provider or changing the production allowlist.
+func fakeCashier(t *testing.T) (*fakeSite, *BrowserManager, string) {
+	t.Helper()
+	site, b := startFake(t, "--host-resolver-rules=MAP cashier.localhost 127.0.0.1")
+	site.set("/cashier/index", "<div>输入支付密码</div>")
+	provider := strings.Replace(site.url("/cashier/index"), "127.0.0.1", "cashier.localhost", 1)
+	for _, u := range []string{provider, "https://cashier.alipay.com/", "https://mclient.alipay.com/"} {
+		if !b.isPaymentPage(u) || b.managedPageURL(u) {
+			t.Fatalf("expected an out-of-bounds payment provider: %s", u)
+		}
+	}
+	return site, b, provider
+}
+
 func TestPaymentIsHandedOver(t *testing.T) {
 	t.Parallel()
-	site, b := startFake(t, "--host-resolver-rules=MAP *.alipay.com 127.0.0.1")
+	site, b, provider := fakeCashier(t)
 	ctx := context.Background()
 	const checkout = "/ele-checkout-tb/index"
 	submit := `<div>确认订单</div><button onclick="document.title='SUBMITTED'">提交订单</button>`
 	site.set(checkout, submit)
-	provider := strings.Replace(site.url("/cashier/index"), "127.0.0.1", "cashier.alipay.com", 1)
-	site.set("/cashier/index", "<div>输入支付密码</div>")
 
 	other := fakeManager(site, filepath.Dir(b.portFile))
 	defer other.Close()

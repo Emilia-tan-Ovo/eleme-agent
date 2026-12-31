@@ -290,14 +290,12 @@ func isSensitiveField(info *targetInfo) bool {
 // A scoped navigation target must never be an indirect form submitter.
 // Check again after scrolling: a button can gain a form after observation.
 const cartBoundaryJS = `
-function safeCartTarget(el, label){
-  const indirect='form,label,a,textarea,input,select,[form],[formaction],[contenteditable],[inert],[aria-disabled=true],[disabled],[aria-hidden=true],[popovertarget],[commandfor]';
-  let basket=false;
+function standaloneControl(el){
+  const indirect='form,label,a,summary,[role=link],textarea,input,select,[form],[formaction],[contenteditable],[inert],[aria-disabled=true],[disabled],.disabled,[aria-hidden=true],[popovertarget],[commandfor]';
   for(let n=el;n;n=elemeParent(n)){
     if(n.form || n.isContentEditable || n.matches(indirect) ||
        (n!==el && n.matches('button,[role=button]')) ||
        n.matches('[aria-labelledby],[aria-describedby],[aria-description],[aria-details]')) return false;
-    if(n.matches('.shop__cart'))basket=true;
     const hint=elemeSquash(elemeAttr(n,'aria-label')+elemeAttr(n,'title')+elemeAttr(n,'alt'));
     if(/一键|购卡|会员|支付|付款|提交|下单|清空|开通|确认购买|submit|pay(?:ment)?/i.test(hint))return false;
   }
@@ -308,7 +306,12 @@ function safeCartTarget(el, label){
   for(const n of el.querySelectorAll('*')){
     if(n.shadowRoot || n.form || n.matches(indirect+',button,[role=button],slot'))return false;
   }
-  return basket && elemeSquash(elemeTextOf(el))===label;
+  return true;
+}
+function safeCartTarget(el, label){
+  if(!standaloneControl(el) || elemeSquash(elemeTextOf(el))!==label)return false;
+  for(let n=el;n;n=elemeParent(n))if(n.matches('.shop__cart'))return true;
+  return false;
 }
 `
 

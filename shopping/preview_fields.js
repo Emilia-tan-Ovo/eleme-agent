@@ -1,4 +1,4 @@
-// Shared by passive H5 projections only. No text from unlabelled inputs
+// Shared by H5 projections and scoped controls. No text from unlabelled inputs
 // or surrounding cards, no data-* payloads, no generated action identities.
 const dialogs=all(document,'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]');
 if (all(document,'.nc-container,.verify-wrapper,[aria-label="安全验证"]').length ||

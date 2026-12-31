@@ -109,14 +109,8 @@ func (cmd shoppingCommand) script(loc string) string {
  const indirect='form,a,label,input,select,textarea,summary,[contenteditable],[disabled],.disabled,[aria-disabled=true],[formaction],[popovertarget],[commandfor]';
  ` + check + `
  if(el.form || el.querySelector('label,a,button,input,select,textarea,summary')) return null;
- const ancestors=[];
- for(let parent=elemeParent(el);parent;parent=elemeParent(parent)){
-   if(parent.matches(indirect+',button,[role=button]'))return null;
-   // Clicks bubble; a safe child label cannot authorize a parent action.
-   if(linkedAction(parent))return null;
-   const labels=['aria-label','title','alt'].map(k=>elemeAttr(parent,k));
-   ancestors.push({labels,markers:elemeAttr(parent,'class')+' '+parent.id});
- }
+ const ancestors=controlParents(el,indirect+',button,[role=button]');
+ if(!ancestors)return null;
  const info=JSON.parse((function(el){` + inspect + `})(el));
  return {el,payload:JSON.stringify({raw:{view,proof,details},info,ancestors})};
  };
@@ -131,6 +125,41 @@ func (cmd shoppingCommand) script(loc string) string {
     return true;
  }};
 })()`
+}
+
+type controlAncestor struct {
+	Labels  []string
+	Markers string
+}
+
+// In addition to guardClick, check the enclosing block and any bubbling
+// path. Both checked shopping actions and a visual add need these checks.
+func guardShoppingTarget(kind string, info *targetInfo, ancestors []controlAncestor) error {
+	for _, parent := range ancestors {
+		if submitClassRE.MatchString(parent.Markers) {
+			return shoppingError("human_confirmation_required")
+		}
+		for _, label := range append(parent.Labels, strings.Join(parent.Labels, "")) {
+			t := compactText(label)
+			if isGuardedLabel(t) || unsafeCheckoutRE.MatchString(t) || submitNearbyRE.MatchString(t) ||
+				strings.Contains(t, "买卡") || strings.Contains(t, "买券") || strings.Contains(t, "充值") ||
+				strings.Contains(t, "退款") || strings.Contains(t, "验证") {
+				return shoppingError("human_confirmation_required")
+			}
+		}
+	}
+	if kind == "restaurant" && info.SubmitVisible {
+		return shoppingError("human_confirmation_required")
+	}
+	if !info.Found || info.Disabled || info.Hit != "self" || submitClassRE.MatchString(info.Class+" "+info.HitClass) {
+		return shoppingError("not_actionable")
+	}
+	for _, block := range info.Around {
+		if isGuardedLabel(block) || submitNearbyRE.MatchString(compactText(block)) {
+			return shoppingError("human_confirmation_required")
+		}
+	}
+	return nil
 }
 
 // The browser lock spans both probes and the Go safety decision. A DOM
@@ -170,12 +199,9 @@ func (s *shopping) act(ctx context.Context, p *shoppingPage, cmd shoppingCommand
 			return e
 		}
 		var checked struct {
-			Ancestors []struct {
-				Labels  []string
-				Markers string
-			}
-			Raw  observation
-			Info targetInfo
+			Ancestors []controlAncestor
+			Raw       observation
+			Info      targetInfo
 		}
 		if e = json.Unmarshal([]byte(payload), &checked); e != nil {
 			return e
@@ -190,29 +216,8 @@ func (s *shopping) act(ctx context.Context, p *shoppingPage, cmd shoppingCommand
 		if e = guardClick(kind, info); e != nil {
 			return e
 		}
-		for _, parent := range checked.Ancestors {
-			if submitClassRE.MatchString(parent.Markers) {
-				return shoppingError("human_confirmation_required")
-			}
-			for _, label := range append(parent.Labels, strings.Join(parent.Labels, "")) {
-				t := compactText(label)
-				if isGuardedLabel(t) || unsafeCheckoutRE.MatchString(t) || submitNearbyRE.MatchString(t) ||
-					strings.Contains(t, "买卡") || strings.Contains(t, "买券") || strings.Contains(t, "充值") ||
-					strings.Contains(t, "退款") || strings.Contains(t, "验证") {
-					return shoppingError("human_confirmation_required")
-				}
-			}
-		}
-		if kind == "restaurant" && info.SubmitVisible {
-			return shoppingError("human_confirmation_required")
-		}
-		if !info.Found || info.Disabled || info.Hit != "self" || submitClassRE.MatchString(info.Class+" "+info.HitClass) {
-			return shoppingError("not_actionable")
-		}
-		for _, block := range info.Around {
-			if isGuardedLabel(block) || submitNearbyRE.MatchString(compactText(block)) {
-				return shoppingError("human_confirmation_required")
-			}
+		if e = guardShoppingTarget(kind, info, checked.Ancestors); e != nil {
+			return e
 		}
 		if c.Err() != nil {
 			return c.Err()

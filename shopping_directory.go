@@ -12,8 +12,13 @@ import (
 //go:embed shopping/shops.js
 var shopsJS string
 
+//go:embed shopping/listing_preview.js
+var listingPreviewJS string
+
 type searchArgs struct {
 	Query  string `json:"query,omitempty"`
+	Dish   string `json:"dish_query,omitempty" jsonschema:"optional substring within featured dishes on loaded cards"`
+	Offset int    `json:"offset,omitempty" jsonschema:"continue a read-only H5 preview using next_offset; not a cursor"`
 	Cursor string `json:"cursor,omitempty"`
 	Size   int    `json:"page_size,omitempty"`
 }
@@ -24,24 +29,33 @@ type shopArgs struct {
 }
 
 type featuredDish struct {
-	Name string `json:"name"`
+	Name     string `json:"name"`
+	Listed   *int   `json:"listed_fen,omitempty"`
+	Estimate *int   `json:"estimate_fen,omitempty"`
+}
+
+type displayedTier struct {
+	Threshold int `json:"threshold_fen"`
+	Discount  int `json:"discount_fen"`
 }
 
 type shopSummary struct {
 	shopView
-	Status          string         `json:"status"`
-	Distance        *int           `json:"distance_m"`
-	Sales           *string        `json:"monthly_sales"`
-	Rating          *string        `json:"rating"`
-	ETA             *int           `json:"eta_minutes"`
-	Minimum         *int           `json:"minimum_fen"`
-	Delivery        *int           `json:"delivery_fen"`
-	Packaging       *int           `json:"packaging_fen"`
-	Reservable      *bool          `json:"reservable"`
-	Featured        []featuredDish `json:"featured"`
-	FeaturedPartial bool           `json:"featured_partial,omitempty"`
-	Entry           string         `json:"entry"`
-	Captured        time.Time      `json:"captured_at"`
+	Status           string          `json:"status"`
+	Distance         *int            `json:"distance_m"`
+	Sales            *string         `json:"monthly_sales"`
+	Rating           *string         `json:"rating"`
+	ETA              *int            `json:"eta_minutes"`
+	Minimum          *int            `json:"minimum_fen"`
+	Delivery         *int            `json:"delivery_fen"`
+	DeliveryEstimate *int            `json:"delivery_estimate_fen,omitempty"`
+	Tiers            []displayedTier `json:"tiers,omitempty"`
+	Packaging        *int            `json:"packaging_fen"`
+	Reservable       *bool           `json:"reservable"`
+	Featured         []featuredDish  `json:"featured"`
+	FeaturedPartial  bool            `json:"featured_partial,omitempty"`
+	Entry            string          `json:"entry"`
+	Captured         time.Time       `json:"captured_at"`
 }
 
 type directoryCard struct {
@@ -51,20 +65,24 @@ type directoryCard struct {
 }
 
 type directory struct {
-	Items     []directoryCard
-	Complete  bool
-	Truncated bool
+	Items              []directoryCard
+	Loaded             int
+	Preview, Challenge bool
+	Complete           bool
+	Truncated          bool
 }
 
 type searchView struct {
-	Captured time.Time     `json:"captured_at"`
-	Source   string        `json:"source"`
-	Address  addressView   `json:"address"`
-	Shops    []shopSummary `json:"shops"`
-	Loaded   int           `json:"loaded"`
-	Next     string        `json:"next_cursor,omitempty"`
-	Coverage string        `json:"coverage"`
-	Missing  []string      `json:"missing,omitempty"`
+	ReadOnly   bool          `json:"read_only,omitempty"`
+	NextOffset int           `json:"next_offset,omitempty"`
+	Captured   time.Time     `json:"captured_at"`
+	Source     string        `json:"source"`
+	Address    addressView   `json:"address"`
+	Shops      []shopSummary `json:"shops"`
+	Loaded     int           `json:"loaded"`
+	Next       string        `json:"next_cursor,omitempty"`
+	Coverage   string        `json:"coverage"`
+	Missing    []string      `json:"missing,omitempty"`
 }
 
 type knownBranch struct {
@@ -107,39 +125,84 @@ func (s *shopping) rememberShop(d knownBranch) {
 
 func shopsPart(d **directory) section { return section{shopsJS + "return readShops();", d} }
 
+// Name and distance alone cannot identify a real branch. Only search may
+// use the unbound preview, never shop(mode=open) or an action probe.
+func listingsPart(d **directory, a searchArgs) section {
+	window := map[string]any{"name": a.Query, "dish": a.Dish, "offset": a.Offset, "size": a.Size}
+	return section{previewFieldsJS + shopsJS + `
+const directory=readShops();
+if (login || directory?.items.length || busy(shopRoot) || dialogs.length) return directory;
+const filter=` + literal(window) + ";" + listingPreviewJS, d}
+}
+
+func matchesDish(dishes []featuredDish, query string) bool {
+	if query == "" {
+		return true
+	}
+	for _, dish := range dishes {
+		if strings.Contains(dish.Name, query) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *shopping) search(ctx context.Context, a searchArgs) (any, error) {
 	if a.Size == 0 {
 		a.Size = 12
 	}
-	if a.Size < 1 || a.Size > 30 || len(a.Query) > 200 {
+	if a.Size < 1 || a.Size > 30 || len(a.Query) > 200 || len(a.Dish) > 200 ||
+		a.Offset < 0 || a.Offset > 300 || (a.Offset != 0 && a.Cursor != "") {
 		return nil, shoppingError("invalid_filter")
 	}
 	var d *directory
-	p, err := s.observe(ctx, shopsPart(&d))
+	p, err := s.observe(ctx, listingsPart(&d, a))
 	if err != nil {
 		return nil, err
 	}
-	if p.Kind == "login" {
+	if p.Kind == "login" || (d != nil && d.Challenge) {
+		s.forget()
 		return nil, shoppingError("human_confirmation_required")
 	}
 	if (p.Kind != "home" && p.Kind != "search") || d == nil {
 		return nil, shoppingError("directory_unavailable")
 	}
-	out := searchView{Source: p.Source, Address: p.Address, Captured: p.Captured, Coverage: "partial", Shops: []shopSummary{}}
-	var matches []knownBranch
+	if !d.Preview && a.Offset != 0 {
+		return nil, shoppingError("invalid_filter")
+	}
+	if d.Preview && a.Cursor != "" {
+		return nil, shoppingError("stale_cursor")
+	}
+	out := searchView{ReadOnly: d.Preview, Source: p.Source, Address: p.Address, Captured: p.Captured, Coverage: "partial", Shops: []shopSummary{}}
 	if !d.Complete {
 		out.Missing = append(out.Missing, "end_unverified")
 	}
 	if d.Truncated {
 		out.Missing = append(out.Missing, "list_truncated")
 	}
+	if d.Preview {
+		// The H5 reader already filtered the headings and returned only
+		// this window. Never register these cards for branch navigation.
+		out.Loaded = d.Loaded
+		out.Missing = append(out.Missing, "identity_unverified")
+		for _, card := range d.Items {
+			card.Captured = p.Captured
+			out.Shops = append(out.Shops, card.shopSummary)
+		}
+		if end := a.Offset + len(out.Shops); end < out.Loaded {
+			out.NextOffset = end
+			out.Missing = append(out.Missing, "more_results")
+		}
+		return out, nil
+	}
+	var matches []knownBranch
 	uncertain := false
 	for _, card := range d.Items {
 		entry := s.branch(p, card)
 		if entry.Card.Ref == "" {
 			uncertain = true
 		}
-		if strings.Contains(card.Name, a.Query) {
+		if strings.Contains(card.Name, a.Query) && matchesDish(card.Featured, a.Dish) {
 			matches = append(matches, entry)
 		}
 	}
@@ -147,7 +210,7 @@ func (s *shopping) search(ctx context.Context, a searchArgs) (any, error) {
 	if uncertain {
 		out.Missing = append(out.Missing, "identity_unverified")
 	}
-	version := s.token("search", p.Address.Ref, p.document, d, a.Query, a.Size)
+	version := s.token("search", p.Address.Ref, p.document, d, a.Query, a.Dish, a.Size)
 	start := 0
 	if a.Cursor != "" {
 		for start = a.Size; start < len(matches) && a.Cursor != s.token("cursor", version, start); start += a.Size {
@@ -289,6 +352,6 @@ func (s *shopping) openShop(ctx context.Context, a shopArgs) (any, error) {
 }
 
 func registerDirectory(server *mcp.Server, s *shopping) {
-	addShoppingTool(server, s, "search", "Filter only loaded home/search restaurant cards by branch name. No network search, sorting, per-store fetch or navigation; fees in fen. Null is unknown.", s.search)
+	addShoppingTool(server, s, "search", "Filter loaded home/search results by branch name and/or featured dish_query. No network search or visits. Fees in fen; listed_fen is a displayed dish price, estimate_fen and delivery_estimate_fen are estimates, not checkout. Read-only H5 results use next_offset, not shop_ref.", s.search)
 	addShoppingTool(server, s, "shop", "Reidentify one address-bound search result; summary by default. Only explicit open may enter the exact same branch, without restoring a prior cart.", s.openShop)
 }

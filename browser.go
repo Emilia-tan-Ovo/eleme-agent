@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 	"github.com/gofrs/flock"
@@ -116,10 +117,53 @@ func (b *BrowserManager) GoBack(ctx context.Context) error {
 	if err := b.ensure(ctx); err != nil {
 		return err
 	}
-	if err := b.runFor(ctx, navigationTimeout, chromedp.NavigateBack()); err != nil {
+	if err := b.runFor(ctx, navigationTimeout, chromedp.ActionFunc(b.backOneEntry)); err != nil {
 		return err
 	}
 	return b.run(ctx, chromedp.Sleep(900*time.Millisecond))
+}
+
+// A back/forward cache restore has no new document loader. chromedp's
+// normal navigation wait can therefore time out on an already restored
+// page. Interrupt only that wait, never the caller or a second navigation.
+func (b *BrowserManager) backOneEntry(ctx context.Context) error {
+	index, entries, err := page.GetNavigationHistory().Do(ctx)
+	if err != nil {
+		return err
+	}
+	if index < 1 || index >= int64(len(entries)) {
+		return errors.New("invalid navigation entry")
+	}
+	prev := entries[index-1]
+	if b.isPaymentPage(entries[index].URL) {
+		return errPaymentOpen()
+	}
+	if b.isPaymentPage(prev.URL) {
+		return &ActionError{Code: "human_confirmation_required", Message: "上一条浏览记录是支付页面，已停止返回。请本人核对。"}
+	}
+	restored := errors.New("top-level page restored from cache")
+	wait, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	chromedp.ListenTarget(wait, func(event any) {
+		ev, ok := event.(*page.EventFrameNavigated)
+		if ok && ev.Type == page.NavigationTypeBackForwardCacheRestore && ev.Frame != nil && ev.Frame.ParentID == "" {
+			cancel(restored)
+		}
+	})
+	err = chromedp.NavigateToHistoryEntry(prev.ID).Do(wait)
+	if !errors.Is(err, context.Canceled) || context.Cause(wait) != restored {
+		return err
+	}
+	// Do not treat a concurrent user navigation, dialog or cancellation
+	// as success. URLs can repeat; check the browser's actual entry ID.
+	now, history, err := page.GetNavigationHistory().Do(ctx)
+	if err != nil {
+		return err
+	}
+	if now < 0 || now >= int64(len(history)) || history[now].ID != prev.ID {
+		return &ActionError{Code: "navigation_changed", Message: "返回时浏览器历史已变化，请重新观察当前页面，不要重复返回。"}
+	}
+	return ctx.Err()
 }
 
 func (b *BrowserManager) readEndpoint() string {
@@ -959,7 +1003,15 @@ func (b *BrowserManager) ClickRef(ctx context.Context, ref string) (string, erro
 		return "", err
 	}
 	kind, _ := ClassifyPage(state.URL)
-	info, err := b.targetInfo(ctx, ref)
+	return b.clickObserved(ctx, ref, kind, func() (*targetInfo, error) {
+		return b.targetInfo(ctx, ref)
+	})
+}
+
+// Both ordinary refs and a scoped menu control use the same two guarded
+// hit tests and one mouse dispatch. The caller resolves the *same* node.
+func (b *BrowserManager) clickObserved(ctx context.Context, ref, kind string, inspect func() (*targetInfo, error)) (string, error) {
+	info, err := inspect()
 	if err != nil {
 		return "", err
 	}
@@ -987,7 +1039,7 @@ func (b *BrowserManager) ClickRef(ctx context.Context, ref string) (string, erro
 	// The page may have moved or changed while scrolling the control into view,
 	// so both the geometry and the safety check are repeated right before the
 	// click.
-	info, err = b.targetInfo(ctx, ref)
+	info, err = inspect()
 	if err != nil {
 		return "", err
 	}

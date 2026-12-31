@@ -14,6 +14,10 @@ var previewJS string
 //go:embed shopping/cart_controls.js
 var cartControlsJS string
 
+const clearControlMarkers = `for(const el of nodes) if(el.hasAttribute('data-eleme-ref')){
+	el.removeAttribute('data-eleme-ref'); el.removeAttribute('data-eleme-cart-label');
+}`
+
 // A narrow observation still uses the same official origin, page-kind
 // check, transient DOM markers and protected ClickRef as the full reader.
 func (s *shopping) cartControls(ctx context.Context, args observeArgs) (*PageView, error) {
@@ -32,10 +36,7 @@ func (s *shopping) cartControls(ctx context.Context, args observeArgs) (*PageVie
 		More      bool
 	}
 	// Clear prior markers in the same DOM read even when there is no match.
-	clear := `for(const el of nodes) if(el.hasAttribute('data-eleme-ref')){
-		el.removeAttribute('data-eleme-ref'); el.removeAttribute('data-eleme-cart-label');
-	}`
-	page, err := s.observePage(ctx, true, section{clear + window + previewFieldsJS + cartBoundaryJS + cartControlsJS, &data})
+	page, err := s.observePage(ctx, true, section{clearControlMarkers + window + previewFieldsJS + cartBoundaryJS + cartControlsJS, &data})
 	if err != nil {
 		return nil, err
 	}
@@ -93,8 +94,8 @@ func (s *shopping) browse(ctx context.Context, req browseRequest) (*shoppingPage
 	if req.deals != nil {
 		parts = append(parts, section{offersJS, req.deals})
 	}
-	flags := "const wantMenu=" + literal(req.menu != nil) + ",wantDeals=" + literal(req.deals != nil) + ",addonWindow=" + literal(window) + ";"
-	parts = append(parts, section{flags + previewFieldsJS + previewJS, &preview})
+	flags := map[string]any{"wantMenu": req.menu != nil, "wantDeals": req.deals != nil, "addonWindow": window}
+	parts = append(parts, section{previewFieldsJS + previewJS + "return readPreview(" + literal(flags) + ");", &preview})
 	p, err := s.observe(ctx, parts...)
 	if err == nil && preview != nil && preview.Challenge {
 		s.forget()
@@ -110,6 +111,7 @@ func (s *shopping) browse(ctx context.Context, req browseRequest) (*shoppingPage
 		*req.deals = offerPanelView{Partial: true, Rules: preview.Rules}
 	}
 	return &shoppingPage{
+		tab: p.tab, document: p.document, recipient: p.recipient,
 		ReadOnly: true, Source: p.Source, Kind: p.Kind, Captured: p.Captured, Control: p.Control,
 		LoginRequired: p.LoginRequired, Shop: shopView{Name: preview.Name}, Channel: preview.Channel,
 		Regions: preview.Regions, Cart: preview.Cart,

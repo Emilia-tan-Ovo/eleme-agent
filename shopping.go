@@ -117,6 +117,7 @@ func addShoppingTool[A any](server *mcp.Server, s *shopping, name, description s
 			return toolError(shoppingError("user_in_control")), nil, nil
 		}
 		s.useClient(req.Session)
+		s.pick = nil
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
@@ -145,18 +146,19 @@ type cartHint struct {
 }
 
 type cartView struct {
-	Reduction     *int       `json:"progress_reduction_fen,omitempty"`
-	Discount      *int       `json:"footer_discount_fen,omitempty"`
-	Packaging     *int       `json:"packaging_fen,omitempty"`
-	Delivery      *int       `json:"delivery_fen,omitempty"`
-	Count         *int       `json:"count"`
-	Lines         []cartLine `json:"lines"`
-	Subtotal      *int       `json:"subtotal_fen"`
-	Estimated     *int       `json:"estimated_fen"`
-	Hints         []cartHint `json:"hints"`
-	CheckoutEntry string     `json:"checkout_entry"`
-	Coverage      string     `json:"coverage"`
-	Missing       []string   `json:"missing"`
+	DeliveryEstimate *int       `json:"delivery_estimate_fen,omitempty"`
+	Reduction        *int       `json:"progress_reduction_fen,omitempty"`
+	Discount         *int       `json:"footer_discount_fen,omitempty"`
+	Packaging        *int       `json:"packaging_fen,omitempty"`
+	Delivery         *int       `json:"delivery_fen,omitempty"`
+	Count            *int       `json:"count"`
+	Lines            []cartLine `json:"lines"`
+	Subtotal         *int       `json:"subtotal_fen"`
+	Estimated        *int       `json:"estimated_fen"`
+	Hints            []cartHint `json:"hints"`
+	CheckoutEntry    string     `json:"checkout_entry"`
+	Coverage         string     `json:"coverage"`
+	Missing          []string   `json:"missing"`
 }
 
 type shopView struct {
@@ -170,6 +172,7 @@ type shoppingPage struct {
 	savedMismatch bool
 	Channel       string `json:"delivery_mode,omitempty"`
 	document      string
+	recipient     string
 	gesture       float64
 	stamp         string
 	cartDigest    string
@@ -230,7 +233,7 @@ func (s *shopping) read(ctx context.Context, controlsOnly bool, parts ...section
 		}
 		// Serialize with the same encoder as the action probe. CDP may
 		// reorder object keys when returning nested objects by value.
-		script := `(()=>{` + domReader(location, pageJS, parts) + `return JSON.stringify({view,proof,details});})()`
+		script := `(()=>{const pageKind=` + literal(kind) + `;` + domReader(location, pageJS, parts) + `return JSON.stringify({view,proof,details});})()`
 		var payload string
 		if err := chromedp.Evaluate(script, &payload).Do(ctx); err != nil {
 			return err
@@ -248,6 +251,9 @@ func (s *shopping) read(ctx context.Context, controlsOnly bool, parts ...section
 			}
 		}
 		page.stamp = s.token("rendered", location, raw)
+		// Compare the same evidence on either side of a click, including
+		// changed address text without a stable address ID. Never publish it.
+		page.recipient = s.token("recipient", raw.Proof.Account, raw.Proof.Address, raw.Proof.AddressText)
 		page.tab = string(chromedp.FromContext(ctx).Target.TargetID)
 		page.Kind = kind
 		page.Source = "rendered"

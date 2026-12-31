@@ -66,6 +66,9 @@ func legacyTool[A any](server *mcp.Server, s *shopping, tool *mcp.Tool, fn mcp.T
 		if !s.allowed(name, req.Session) {
 			return toolError(shoppingError("user_in_control")), nil, nil
 		}
+		if click, ok := any(a).(clickArgs); !ok || s.pick == nil || s.pick.ref != click.Ref {
+			s.pick = nil
+		}
 		return fn(ctx, req, a)
 	})
 }

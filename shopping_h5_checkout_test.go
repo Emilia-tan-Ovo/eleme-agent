@@ -99,6 +99,19 @@ func TestShoppingH5CheckoutEvidence(t *testing.T) {
 		r.check(t, "delivery_notice", "10:30 开始配送")
 		r.check(t, "delivery_time", nil)
 	})
+	t.Run("ETA and defaults are not selections", func(t *testing.T) {
+		page := strings.NewReplacer("选择送达时间", "预计 10:33-10:48 送达", "您已在店内选择「无需餐具」", "您已默认「需要餐具」").Replace(h5BillFixture)
+		r := load(t, page)
+		r.check(t, "delivery_estimate", "预计10:33-10:48送达")
+		r.check(t, "delivery_time", nil)
+		r.check(t, "delivery_prompt", nil)
+		r.check(t, "tableware_default", "需要餐具")
+		r.check(t, "tableware", "unknown")
+		r.check(t, "ready_for_review", false)
+		for _, label := range []string{"超过10:33-10:48送达起赔", "预计10:33-20:67送达", "<s>预计10:35送达</s>"} {
+			load(t, strings.Replace(page, "预计 10:33-10:48 送达", label, 1)).check(t, "delivery_estimate", nil)
+		}
+	})
 	for _, tc := range []struct{ name, from, to, unknown string }{
 		{"mismatched summaries", "¥ 15.50", "¥ 11.05", "total_fen"},
 		{"struck total", "¥ 15.50", "¥ 15<s>.50</s>", "total_fen"},
@@ -126,6 +139,68 @@ func TestShoppingH5CheckoutEvidence(t *testing.T) {
 		r.check(t, "checkout_version", nil)
 	})
 	load(t, h5BillFixture+`<div role="dialog">请完成安全验证</div>`).check(t, "error.code", "human_confirmation_required")
+}
+
+func singleMealBill() string {
+	// 22.80 + 1.00 + 0.70 - 1.00 - 8.00 = 15.50.
+	first := strings.Index(h5BillFixture, `<div class="food-item">`)
+	fees := strings.Index(h5BillFixture, `<div class="food-extra">`)
+	return h5BillFixture[:first] + `<div class="food-item">
+	  <span class="food-item__title-text-checkout">青椒鸡肉饭</span>
+	  <span class="food-item__number">×1</span>
+	  <span class="food-item__price-upper">¥22.8</span>
+	  <span class="food-item__final_price">到手价 ¥13.8</span></div></div>` +
+		strings.NewReplacer("¥ 2</span>", "¥ 1</span>", "免配送费", "", "¥0</span>", "¥0.7</span>", "-¥ 4.6", "-¥ 1", "-¥ 12", "-¥ 8").Replace(h5BillFixture[fees:])
+}
+
+func TestShoppingH5DiscountBesideUpsell(t *testing.T) {
+	site, b := startFake(t, "--disable-crashpad-for-testing")
+	c := connectShopping(t, b)
+	const title = `<span class="food-extra__hongbao-left">店铺活动/券</span>`
+	const amount = `<span class="food-extra__hongbao-right-content">-¥ 1</span>`
+	const promo = `<em>关注可再领2元</em>`
+	// The coupon for following a shop is not an applied discount.
+	base := singleMealBill()
+	for _, tc := range []struct {
+		name, row string
+		ok        bool
+	}{
+		{"plain", title + amount, true},
+		{"in label", strings.Replace(title, "</span>", promo+"</span>", 1) + amount, true},
+		{"beside amount", title + promo + amount, true},
+		{"inside amount", title + strings.Replace(amount, "-¥ 1", promo+"<b>-¥</b> 1", 1), true},
+		{"split badge", title + "<i>关注</i><b>可再领</b><i>2</i>元" + amount, true},
+		{"two reductions", title + "<em>-¥ 2</em>" + amount, false},
+		{"positive badge on wrong line", title + "<em>开会员已减2元</em>" + amount, false},
+		{"promo only", title + strings.Replace(amount, "-¥ 1", promo, 1), false},
+		{"wrong sign", title + promo + strings.Replace(amount, "-¥", "+¥", 1), false},
+		{"unconfirmed", title + "<em>关注后可减</em>" + amount, false},
+		{"fraction outside amount", title + amount + ".50", false},
+		{"multiple rows", title + amount + `</div><div class="food-extra__hongbao">` + title + promo + amount, false},
+		{"struck amount", title + "<s>" + amount + "</s>", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			site.set("/checkout/index", strings.Replace(base, title+amount, tc.row, 1))
+			b.mustOpen(t, site.url("/checkout/index"))
+			before := site.requestCount()
+			r := c.call(t, "checkout", nil)
+			if tc.ok {
+				r.check(t, "bill.store_discount_fen", 100)
+				r.check(t, "bill.calculated_fen", 1550)
+				r.check(t, "bill.difference_fen", 0)
+			} else {
+				r.check(t, "bill.store_discount_fen", nil)
+				r.check(t, "bill.difference_fen", nil)
+			}
+			r.check(t, "bill.total_fen", 1550)
+			r.check(t, "bill.voucher_fen", 800)
+			r.check(t, "read_only", true)
+			r.check(t, "quote_ref", nil)
+			if b.eval(t, "window.taps") != "0" || before != site.requestCount() {
+				t.Fatal("inspecting a discount clicked or requested more data")
+			}
+		})
+	}
 }
 
 func TestShoppingH5PrivateBill(t *testing.T) {

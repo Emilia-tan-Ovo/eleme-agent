@@ -3,7 +3,6 @@
 const addonSelector='.addons,.add-on-list,[aria-label="凑单商品"]';
 const addonRoot=one(document,addonSelector);
 const addons=addonRoot && !addonRoot.matches('[aria-expanded=false],[aria-hidden=true],.collapsed') ? addonRoot : null;
-const menuRowSelector='.menu-item,.addon-item,.food-card,.goods-item,[role=listitem][data-sku-id]';
 function menuElements(root,selector) {
   return all(root,selector)
     .filter(el=>root===addons || !allAddonRoots.some(container=>elemeInside(container,el)));
@@ -11,10 +10,7 @@ function menuElements(root,selector) {
 function menuRows(root) { return menuElements(root,menuRowSelector); }
 const allAddonRoots=all(document,addonSelector);
 function quantityButtons(row,add) {
-  // Paid services and automatic bundles can have the same plus icon as a
-  // dish. Check the card itself, not just the small text around its button.
-  const card=[text(row),elemeAttr(row,'aria-label'),elemeAttr(row,'title')].join(' ');
-  if (/一键凑|买券|购券|领券|卡(?!路里)|会员|续费|充值|开通|购买|免密|代扣|支付|付款|登录/.test(elemeSquash(card))) return [];
+  if (paidService(row)) return [];
   const accepted=add ? /^(\+|＋|加购|加入购物车|添加|增加)$/ : /^(-|−|减|减少)$/;
   return all(row, 'button,[role=button],tiga-button,'+(add?'.add-btn':'.minus-btn')).filter(el=>{
     for(let n=el;n && n!==row;n=elemeParent(n)) {
@@ -60,7 +56,7 @@ function readDish(row) {
   const limitLabels=all(row,'.limit,.limit-count');
   const limit=limitLabels.length===1 && elemeSquash(text(limitLabels[0])).replace('一','1')
     .match(/^(?:每单)?限(?:购)?(\d{1,3})[件份]$/);
-  const fields=all(row,'fieldset,.spec-group,[role=radiogroup]');
+  const fields=all(row,optionGroupSelector);
   const groups=fields.slice(0,12).map(readOptions);
   const add=quantityButtons(row,true);
   const sold=row.matches('.sold-out') || all(row,'.sold-out').some(el=>!fields.some(f=>elemeInside(f,el)));

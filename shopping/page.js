@@ -100,6 +100,21 @@ function availability(el) {
 function linkedAction(el) {
   return !!el.labels?.length || el.matches('[aria-labelledby],[aria-describedby],[aria-details],[aria-description],[aria-braillelabel],[aria-actions],[aria-haspopup]');
 }
+// Clicks bubble; a safe child label cannot authorize a parent action.
+function controlParents(el,indirect) {
+  const parents=[];
+  for(let parent=elemeParent(el);parent;parent=elemeParent(parent)){
+    if(parent.matches(indirect) || linkedAction(parent))return null;
+    const labels=['aria-label','title','alt'].map(k=>elemeAttr(parent,k));
+    parents.push({labels,markers:elemeAttr(parent,'class')+' '+parent.id});
+  }
+  return parents;
+}
+// A paid service can have exactly the same plus icon as a dish.
+function paidService(row) {
+  const card=[text(row),renderedText(row,null,{visual:true}),elemeAttr(row,'aria-label'),elemeAttr(row,'title')].join(' ');
+  return /一键凑|买券|购券|领券|卡(?!路里)|会员|续费|充值|开通|购买|免密|代扣|支付|付款|登录/.test(elemeSquash(card));
+}
 // aria-hidden is not visually hidden. A shorter accessible label must
 // never authorize a longer visible action (or vice versa).
 function exactAction(el, title) {
@@ -115,6 +130,8 @@ const footers = controlsOnly ? [] : all(document, '.cart-bar,.cart-footer,.cart-
 const footer = controlsOnly ? null : footers.length ? (footers.length===1 ? footers[0] : null) : one(document, 'footer');
 const drawer = controlsOnly ? null : one(document, '.cart-list,.cart-items,[aria-label="已选商品"],[aria-label="购物车明细"]');
 const cartRowSelector='li,.cart-item,.cart-line,[role=listitem]';
+const menuRowSelector='.menu-item,.addon-item,.food-card,.goods-item,[role=listitem][data-sku-id]';
+const optionGroupSelector='fieldset,.spec-group,[role=radiogroup]';
 const shop = controlsOnly ? null : one(document, '.shop-name,.restaurant-name,[aria-label="门店名称"]');
 const entry = all(footer, 'button,[role=button],.checkout,.checkout-btn,tiga-button')
   .filter(el => /^(去结算|结算|去下单)$/.test(elemeSquash(text(el))));

@@ -50,8 +50,27 @@ function fee(selector, title, key, value, pattern) {
   return match ? fen(match[1]):null;
 }
 const charge=key=>fee('.food-extra__fee-item','.food-extra__fee-item-name',key,'.food-extra__priceLayout',pricePattern);
-const discount=key=>fee('.food-extra__hongbao','.food-extra__hongbao-left',key,
-  '.food-extra__hongbao-right-content',/^[-−]\s*[¥￥]\s*([\d.]+)$/);
+// A "关注可再领…" badge can sit in the title, before the amount, or
+// beside both. It is never an applied coupon. Require the whole row to
+// agree with the specific signed amount, not just a number somewhere in it.
+function discount(title) {
+  const rows=all(fees,'.food-extra__hongbao').filter(row=>
+    elemeSquash(renderedText(row,null,{visual:true})).startsWith(title));
+  if(rows.length!==1)return null;
+  const row=rows[0];
+  const left=amount(one(row,'.food-extra__hongbao-left'));
+  const right=amount(one(row,'.food-extra__hongbao-right-content'));
+  const full=amount(row);
+  if(!left.startsWith(title) || !full.startsWith(left) || !full.endsWith(right))return null;
+  const value=/[-−]\s*[¥￥]\s*([\d.]+)$/.exec(right);
+  if(!value)return null;
+  const badge=full.slice(title.length,-value[0].length).trim();
+  if(badge) {
+    const extra=/^关注\s*可再领\s*[¥￥]?\s*([\d.]+)\s*元$/.exec(badge);
+    if(title!=='店铺活动/券' || !extra || !(fen(extra[1])>0))return null;
+  }
+  return fen(value[1]);
+}
 
 // Both the price sheet and fixed footer can be rendered. If either is
 // duplicated, malformed or stale, never silently prefer the cheaper one.
@@ -69,12 +88,16 @@ const total=summary.length<=1 && sticky.length<=1 && totals.length && totals.eve
 
 const selected=caption(one(one(root,'.checkout-tab'),'.checkout-tab__btn-active'));
 const mode=selected==='外卖配送'?'delivery':deliveryMode(selected);
-const table=/^您已在店内选择「(无需餐具|不需要餐具|[1-9]\d?份餐具)」$/.exec(caption(one(root,'.tableware__content333')));
-const prompt=caption(one(root,'.checkout-delivey-time__text'));
+const ware=elemeSquash(amount(one(root,'.tableware__content333')));
+const table=/^您已在店内选择「(无需餐具|不需要餐具|[1-9]\d?份餐具)」$/.exec(ware);
+const fallback=/^您已默认「(需要餐具|无需餐具|不需要餐具|[1-9]\d?份餐具)」$/.exec(ware);
+const prompt=elemeSquash(amount(one(root,'.checkout-delivey-time__text')));
+const eta=/^预计(?:[01]\d|2[0-3]):[0-5]\d(?:[-–至~](?:[01]\d|2[0-3]):[0-5]\d)?送达$/.test(prompt);
 const starts=new Set(all(root,'.announcement-swiper-item').filter(n=>!cancelledAmount(n))
   .map(caption).filter(t=>/^(?:[01]\d|2[0-3]):[0-5]\d\s*开始配送$/.test(t)));
 return {name,mode,partial,tableware:table?table[1]:'unknown',
+  tablewareDefault:fallback?fallback[1]:'',estimate:eta?prompt:'',
   prompt:prompt==='选择送达时间'?prompt:'',
   notice:starts.size===1?[...starts][0]:'',
   bill:{lines,total_fen:total,packaging_fen:charge(/^(?:打包费|包装费)$/),delivery_fen:charge(/^配送费$/),
-    store_discount_fen:discount(/^店铺活动\/券$/),voucher_fen:discount(/^闪购红包$/)}};
+    store_discount_fen:discount('店铺活动/券'),voucher_fen:discount('闪购红包')}};
