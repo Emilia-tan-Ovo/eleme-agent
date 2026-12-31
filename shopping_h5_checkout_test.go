@@ -1,0 +1,155 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// Synthetic visible fields only. In particular the second "合计" is the
+// sticky summary, the advertised delivery service is NOT a charge.
+const h5BillFixture = `
+<div class="chk-body">
+  <div class="announcement-swiper-item">10:30 开始配送</div>
+  <div class="checkout-tab"><div class="checkout-tab__btn-active">外卖配送</div><div>到店自取</div></div>
+  <div>隐私住址 12344321</div><textarea>私人备注</textarea>
+  <div class="checkout-delivey-time__text">选择送达时间</div>
+  <div class="bundle-sales__wrapper2">超过09:01起赔<span>¥0.42</span></div>
+  <div class="food-list"><div class="food-list__title">测试小馆（西店）</div>
+    <div class="food-item">
+      <span class="food-item__title-text-checkout">青椒鸡肉饭</span>
+      <span class="food-item__subTitle">少辣/炒菜</span><span class="food-item__number">× 1</span>
+      <div class="food-item__price-upper"><s class="food-item__origin-price">¥40</s><b>¥</b><b>28</b><b>.90</b></div>
+      <div class="food-item__final_price">到手价 ¥13.30</div>
+    </div>
+    <div class="food-item"><span class="food-item__title-text-checkout">凉拌黄瓜</span>
+      <span class="food-item__number">× 1</span><div class="food-item__price-upper">¥1.2</div></div>
+    <div class="food-item"><span class="food-item__title-text-checkout">不需要餐具</span>
+      <span class="food-item__number">× 1</span><div class="food-item__price-upper">¥0</div></div>
+  </div>
+  <div class="food-extra">
+    <div class="food-extra__fee-item"><span class="food-extra__fee-item-name">打包费</span><span class="food-extra__priceLayout">¥ 2</span></div>
+    <div class="food-extra__fee-item"><span class="food-extra__fee-item-name">配送费</span><span>免配送费</span><s>¥8</s><span class="food-extra__priceLayout">¥0</span></div>
+    <div class="food-extra__hongbao"><span class="food-extra__hongbao-left">店铺活动/券</span><span class="food-extra__hongbao-right-content">-¥ 4.6</span></div>
+    <div class="food-extra__hongbao"><span class="food-extra__hongbao-left">闪购红包</span><span class="food-extra__hongbao-right-content">-¥ 12</span></div>
+    <div class="food-extra__fee__item">满返红包 实付12元返2元</div>
+  </div>
+  <div class="food-extra__num"><span class="food_coupon_item_title">合计</span><div class="food-extra__favour"><span class="food-extra__discount">已优惠 ¥30</span>¥ 15.50</div></div>
+  <div class="tableware__content333">您已在店内选择「无需餐具」</div>
+  <div class="submit-btn__detail"><span>合计 ¥ 15</span><span>.5</span><span class="submit-btn__price">已优惠 ¥30</span></div>
+  <button>立即支付</button>
+</div><script>window.taps=0;document.addEventListener('click',()=>window.taps++)</script>`
+
+func TestShoppingH5Checkout(t *testing.T) {
+	site, b := startFake(t, "--disable-crashpad-for-testing")
+	c := connectShopping(t, b)
+	const path = "/checkout/index"
+	site.set(path, h5BillFixture)
+	b.mustOpen(t, site.url(path))
+	before := site.requestCount()
+	r := c.call(t, "checkout", result{"mode": "inspect"})
+	r.check(t, "bill.total_fen", 1550)
+	r.check(t, "bill.goods_fen", 3010)
+	r.check(t, "bill.packaging_fen", 200)
+	r.check(t, "bill.delivery_fen", 0)
+	r.check(t, "bill.store_discount_fen", 460)
+	r.check(t, "bill.voucher_fen", 1200)
+	r.check(t, "bill.extras_fen", nil)
+	r.check(t, "bill.calculated_fen", 1550)
+	r.check(t, "bill.difference_fen", 0)
+	r.check(t, "bill.count", 3)
+	r.check(t, "bill.coverage", "partial")
+	r.check(t, "shop.name", "测试小馆（西店）")
+	r.check(t, "delivery_mode", "delivery")
+	r.check(t, "delivery_prompt", "选择送达时间")
+	r.check(t, "delivery_notice", "10:30 开始配送")
+	r.check(t, "delivery_time", nil)
+	r.check(t, "tableware", "无需餐具")
+	r.check(t, "read_only", true)
+	r.check(t, "navigation", "none")
+	r.check(t, "ready_for_review", false)
+	r.check(t, "checkout_version", nil)
+	r.check(t, "quote_ref", nil)
+	r.check(t, "cart_match", nil)
+	r.check(t, "address_match", nil)
+	items := r.rows(t, "bill.lines", 3)
+	items[0].check(t, "name", "青椒鸡肉饭")
+	items[0].check(t, "spec", "少辣/炒菜")
+	items[0].check(t, "unit_fen", 2890)
+	items[0].check(t, "item_ref", nil)
+	items[2].check(t, "unit_fen", 0)
+	if strings.Contains(fmt.Sprint(r), "12344321") || strings.Contains(fmt.Sprint(r), "私人备注") ||
+		site.requestCount() != before || b.eval(t, "window.taps") != "0" {
+		t.Fatal("checkout observation disclosed private data or caused a side effect")
+	}
+}
+
+func TestShoppingH5CheckoutEvidence(t *testing.T) {
+	site, b := startFake(t, "--disable-crashpad-for-testing")
+	c := connectShopping(t, b)
+	load := func(t *testing.T, html string) result {
+		t.Helper()
+		site.set("/checkout/index", html)
+		b.mustOpen(t, site.url("/checkout/index"))
+		return c.call(t, "checkout", nil)
+	}
+	t.Run("only delivery announcements, never insurance times", func(t *testing.T) {
+		more := `<div class="announcement-swiper-item">营业时间08:01</div>`
+		r := load(t, strings.Replace(h5BillFixture, "10:30 开始配送</div>", "10:30 开始配送</div>"+more, 1))
+		r.check(t, "delivery_notice", "10:30 开始配送")
+		r.check(t, "delivery_time", nil)
+	})
+	for _, tc := range []struct{ name, from, to, unknown string }{
+		{"mismatched summaries", "¥ 15.50", "¥ 11.05", "total_fen"},
+		{"struck total", "¥ 15.50", "¥ 15<s>.50</s>", "total_fen"},
+		{"split cashback", "-¥ 12", `-¥ 12<span aria-hidden="true">.50</span>`, "voucher_fen"},
+		{"positive fee isn't a discount", "-¥ 12", "¥ 12", "voucher_fen"},
+		{"duplicate amounts", "¥ 2</span>", `¥ 2</span><span class="food-extra__priceLayout">¥ 1</span>`, "packaging_fen"},
+		{"no unit assumption", "× 1", "× 2", "goods_fen"},
+		{"hidden extra precision", "<b>.90</b>", `<b aria-hidden="true">.90</b>`, "goods_fen"},
+		{"partial line", "<b>.90</b>", `<span role="textbox">.90</span>`, "goods_fen"},
+		{"cancelled fee", "打包费", "<s>打包费</s>", "packaging_fen"},
+		{"busy sticky", `class="submit-btn__detail"`, `class="submit-btn__detail" aria-busy="true"`, "total_fen"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := load(t, strings.Replace(h5BillFixture, tc.from, tc.to, 1))
+			r.check(t, "bill."+tc.unknown, nil)
+			r.check(t, "bill.difference_fen", nil)
+			r.check(t, "ready_for_review", false)
+			r.check(t, "quote_ref", nil)
+		})
+	}
+	t.Run("unmatched amount never invented as an extra", func(t *testing.T) {
+		r := load(t, strings.NewReplacer("¥ 15.50", "¥ 16.50", "合计 ¥ 15", "合计 ¥ 16").Replace(h5BillFixture))
+		r.check(t, "bill.difference_fen", 100)
+		r.check(t, "bill.extras_fen", nil)
+		r.check(t, "checkout_version", nil)
+	})
+	load(t, h5BillFixture+`<div role="dialog">请完成安全验证</div>`).check(t, "error.code", "human_confirmation_required")
+}
+
+func TestShoppingH5PrivateBill(t *testing.T) {
+	site, b := startFake(t, "--disable-crashpad-for-testing")
+	c := connectShopping(t, b)
+	const base = `<span class="food-item__subTitle">少辣/炒菜</span>`
+	for _, tc := range []struct{ label, html, omit string }{
+		{"editor ancestor", strings.Replace(h5BillFixture, base, `<div role="textbox" aria-label="短信验证码"><span class="food-item__subTitle">729618</span></div>`, 1), "goods_fen"},
+		{"editor in composed tree", strings.Replace(h5BillFixture, base, `<div id="host"><span class="food-item__subTitle">729618</span></div><script>document.getElementById('host').attachShadow({mode:'open'}).innerHTML='<div role="textbox"><slot></slot></div>'</script>`, 1), "goods_fen"},
+		{"truncated inside editable", strings.Replace(h5BillFixture, "<b>.90</b>", "<span contenteditable>.90</span>", 1), "goods_fen"},
+		{"busy ancestor", strings.Replace(h5BillFixture, `<div class="submit-btn__detail">`, `<div aria-busy="true"><div class="submit-btn__detail">`, 1) + "</div>", "total_fen"},
+		{"struck total heading", strings.Replace(h5BillFixture, ">合计</span>", "><s>合计</s></span>", 1), "total_fen"},
+		{"unexpected price in savings", strings.NewReplacer(`class="food-extra__num"`, `class="no-summary"`, `<span>.5</span><span class="submit-btn__price">已优惠 ¥30`, `<span class="submit-btn__price">.50`).Replace(h5BillFixture), "total_fen"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			site.set("/checkout/index", tc.html)
+			b.mustOpen(t, site.url("/checkout/index"))
+			v := c.call(t, "checkout", nil)
+			if strings.Contains(fmt.Sprint(v), "729618") {
+				t.Fatal("leaked a private value")
+			}
+			v.check(t, "bill."+tc.omit, nil)
+			v.check(t, "bill.difference_fen", nil)
+			v.check(t, "quote_ref", nil)
+		})
+	}
+}

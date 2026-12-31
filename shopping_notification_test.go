@@ -38,9 +38,40 @@ func TestShoppingNotificationLookup(t *testing.T) {
 	r.check(t, "target_matched", nil)
 	r.check(t, "last_successful_read_at", nil)
 	b.homeURL = elemeURL
-	connectShopping(t, b).call(t, "notification_status", nil).check(t, "error.code", "authorization_required")
+	s := newShopping(b)
+	if s.desktop == nil {
+		t.Fatal("no desktop receipt reader for the built-in home")
+	}
+	// Never open the installed desktop channel in a test.
+	s.desktop = func() (desktopReceipt, string) { return desktopReceipt{}, "not_running" }
+	official := connectShoppingClient(t, newMCPServerWithShopping(b, d, s))
+	official.call(t, "notification_status", nil).check(t, "status", "not_running")
 	if site.requestCount() != 0 || b.chrome != nil {
 		t.Fatal("status opened a browser")
+	}
+}
+
+func TestShoppingLegacyDesktopAlerts(t *testing.T) {
+	t.Setenv("ELEME_AGENT_SHOPPING", "")
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	b := fakeManager(newFakeSite(t), t.TempDir())
+	b.homeURL = elemeURL
+	defer b.Close()
+	var sent []string
+	a := &App{browser: b, alertM: 1000, monitorActive: true, monitorEvery: 5,
+		notify: func(title, body string) error { sent = append(sent, title+"/"+body); return nil }}
+	a.startup(t.Context())
+	defer a.endReceipts()
+	// The original desktop can follow these readings without structured
+	// identity. They should never be reported as verified dispatches.
+	for _, text := range []string{"第三方骑士正在送货\n距你\n2.5km", "第三方骑士正在送货\n距你\n850m", "第三方骑士正在送货\n距你\n400m", "订单已送达", "订单已送达"} {
+		a.alert(&Tracker{PageKind: "order_detail", Order: ParseOrderProgress(text, "")})
+	}
+	if len(sent) != 2 || !strings.Contains(sent[0], "850m") || !strings.HasPrefix(sent[1], "外卖已送达") {
+		t.Fatalf("original alerts lost on startup: %v", sent)
+	}
+	if d := a.receipts; d == nil || d.snapshot.State != "target_unverified" || d.snapshot.Tag != "" || d.snapshot.Last != (dispatch{}) {
+		t.Fatal("a legacy notification was attributed to a specific target")
 	}
 }
 
@@ -295,6 +326,43 @@ func TestShoppingNotificationAccountBoundary(t *testing.T) {
 	b.eval(t, `document.querySelector('.current-account').dataset.accountId='current'`)
 	a.alert(&Tracker{PageKind: "login", LoginRequired: true})
 	c.call(t, "notification_status", args).check(t, "last_notification_error", nil)
+}
+
+func TestShoppingNotificationLegacyTransition(t *testing.T) {
+	site, b := startFake(t, "--disable-crashpad-for-testing")
+	now := thursday().Add(2 * time.Minute)
+	for _, first := range []string{"stale", "legacy", "legacy_retry"} {
+		t.Run(first, func(t *testing.T) {
+			var notices []string
+			_, a := testMonitoring(t, b, func() time.Time { return now }, func(title, body string) error {
+				notices = append(notices, title)
+				if first == "legacy_retry" {
+					return errors.New("rejected")
+				}
+				return nil
+			})
+			a.alertM = 500
+			site.set(orderDetailPath, nearbyOrder(lunchID))
+			b.mustOpen(t, site.url(orderDetailPath))
+			want := 0
+			if first != "stale" {
+				b.eval(t, `document.querySelector('.current-account').remove()`)
+				want = 1
+			}
+			pollDesktop(t, a)
+			if len(notices) != want || (first == "stale" && a.receipts.snapshot.State != "stale") {
+				t.Errorf("first reading: %v, %s", notices, a.receipts.snapshot.State)
+			}
+			// Fresh proof for another order with the same tail neither
+			// completes the previous watch nor retries its pending alert.
+			site.set(orderDetailPath, strings.ReplaceAll(monitoredOrder(otherID, "已送达"), "00:01:00", "00:03:00"))
+			b.mustOpen(t, site.url(orderDetailPath))
+			pollDesktop(t, a)
+			if len(notices) != want || a.pending != nil || a.watch.active || a.receipts.snapshot.State != "ended" {
+				t.Errorf("mixed legacy and verified delivery: %v, %s", notices, a.receipts.snapshot.State)
+			}
+		})
+	}
 }
 
 func TestShoppingNotificationIdentityGap(t *testing.T) {

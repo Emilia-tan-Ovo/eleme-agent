@@ -287,10 +287,37 @@ func isSensitiveField(info *targetInfo) bool {
 	return sensitiveFieldRE.MatchString(compactText(text)) || sensitiveAttrRE.MatchString(info.FieldAttrs)
 }
 
-const targetInfoJS = `
+// A scoped navigation target must never be an indirect form submitter.
+// Check again after scrolling: a button can gain a form after observation.
+const cartBoundaryJS = `
+function safeCartTarget(el, label){
+  const indirect='form,label,a,textarea,input,select,[form],[formaction],[contenteditable],[inert],[aria-disabled=true],[disabled],[aria-hidden=true],[popovertarget],[commandfor]';
+  let basket=false;
+  for(let n=el;n;n=elemeParent(n)){
+    if(n.form || n.isContentEditable || n.matches(indirect) ||
+       (n!==el && n.matches('button,[role=button]')) ||
+       n.matches('[aria-labelledby],[aria-describedby],[aria-description],[aria-details]')) return false;
+    if(n.matches('.shop__cart'))basket=true;
+    const hint=elemeSquash(elemeAttr(n,'aria-label')+elemeAttr(n,'title')+elemeAttr(n,'alt'));
+    if(/一键|购卡|会员|支付|付款|提交|下单|清空|开通|确认购买|submit|pay(?:ment)?/i.test(hint))return false;
+  }
+  // A target may live inside an open shadow tree. Do not offer a target
+  // that itself wraps another tree or slot: the hit could be a submitter
+  // that is not a physical descendant. Check this again before dispatch.
+  if(el.shadowRoot || el.matches('slot'))return false;
+  for(const n of el.querySelectorAll('*')){
+    if(n.shadowRoot || n.form || n.matches(indirect+',button,[role=button],slot'))return false;
+  }
+  return basket && elemeSquash(elemeTextOf(el))===label;
+}
+`
+
+const targetInfoJS = cartBoundaryJS + `
   var el=elemeFindRef(document,REF);
   if(!el) return JSON.stringify({found:false});
   try{ el.scrollIntoView({block:'center',inline:'center'}); }catch(e){}
+  var expected=el.getAttribute('data-eleme-cart-label');
+  if(expected && !safeCartTarget(el,expected)) return JSON.stringify({found:false});
 ` + inspectTargetJS
 
 // Inspect the actual element. Semantic shopping actions reuse the same hit
@@ -319,6 +346,8 @@ const inspectTargetJS = `
     if(elemeInside(el,hit)) where='self';
     else for(var c=elemeParent(el);c;c=elemeParent(c)){ if(elemeInside(c,hit)){ if(small(c,160) || hit===c) where='near'; break; } }
   }
+  // A scoped cart ref is for that exact control, never its neighbour.
+  if(where==='near' && el.hasAttribute('data-eleme-cart-label'))where='covered';
   // Keep at least the former emulated height for risk checks. A short
   // window can still show a button in a taller confirmation dialog.
   var guardHeight=Math.max(844,innerHeight);

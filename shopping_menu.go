@@ -21,6 +21,16 @@ type menuArgs struct {
 	Size     int    `json:"page_size,omitempty" jsonschema:"1 to 30 items already loaded; default 12"`
 }
 
+func (q *menuArgs) normalize() error {
+	if q.Size == 0 {
+		q.Size = 12
+	}
+	if q.Size < 1 || q.Size > 30 || len(q.Query) > 200 || len(q.Category) > 160 {
+		return shoppingError("invalid_filter")
+	}
+	return nil
+}
+
 type itemArgs struct {
 	Ref string `json:"item_ref"`
 }
@@ -40,20 +50,23 @@ type dishOption struct {
 }
 
 type menuItem struct {
-	Eligible     *bool         `json:"eligible"`
-	Exclusion    string        `json:"exclusion,omitempty"`
-	Addon        bool          `json:"addon,omitempty"`
-	Ref          string        `json:"item_ref,omitempty"`
-	Name         string        `json:"name"`
-	Spec         string        `json:"spec,omitempty"`
-	Category     string        `json:"category,omitempty"`
-	Availability string        `json:"availability"`
-	Unit         *int          `json:"unit_fen"`
-	Minimum      *int          `json:"minimum_fen"`
-	Limit        *int          `json:"limit"`
-	Groups       []optionGroup `json:"groups,omitempty"`
-	GroupCount   int           `json:"group_count"`
-	Incomplete   bool          `json:"incomplete"`
+	CartQuantity   *int          `json:"cart_quantity,omitempty"`
+	CouponMinimum  *int          `json:"coupon_minimum_fen,omitempty"`
+	CouponEstimate *int          `json:"coupon_estimate_fen,omitempty"`
+	Eligible       *bool         `json:"eligible"`
+	Exclusion      string        `json:"exclusion,omitempty"`
+	Addon          bool          `json:"addon,omitempty"`
+	Ref            string        `json:"item_ref,omitempty"`
+	Name           string        `json:"name"`
+	Spec           string        `json:"spec,omitempty"`
+	Category       string        `json:"category,omitempty"`
+	Availability   string        `json:"availability"`
+	Unit           *int          `json:"unit_fen"`
+	Minimum        *int          `json:"minimum_fen"`
+	Limit          *int          `json:"limit"`
+	Groups         []optionGroup `json:"groups,omitempty"`
+	GroupCount     int           `json:"group_count"`
+	Incomplete     bool          `json:"incomplete"`
 }
 
 type rawDish struct {
@@ -62,6 +75,7 @@ type rawDish struct {
 }
 
 type catalog struct {
+	Window     *addonWindow `json:",omitempty"`
 	OfferStamp string
 	Present    bool
 	Complete   bool
@@ -79,6 +93,10 @@ func menuSection(c *catalog) section {
 func (s *shopping) menuContext(ctx context.Context) (*shoppingPage, catalog, error) {
 	var raw catalog
 	p, err := s.observe(ctx, menuSection(&raw))
+	return s.verifiedMenu(p, raw, err)
+}
+
+func (s *shopping) verifiedMenu(p *shoppingPage, raw catalog, err error) (*shoppingPage, catalog, error) {
 	if err != nil {
 		return nil, catalog{}, err
 	}
@@ -135,6 +153,7 @@ func (c catalog) find(ref string) *rawDish {
 }
 
 type menuPage struct {
+	ReadOnly bool       `json:"read_only,omitempty"`
 	Shop     shopView   `json:"shop"`
 	Source   string     `json:"source"`
 	Captured time.Time  `json:"captured_at"`
@@ -148,11 +167,11 @@ type menuPage struct {
 
 func (s *shopping) paginate(page *shoppingPage, c catalog, q menuArgs, kind string) (menuPage, error) {
 	var r menuPage
-	if q.Size == 0 {
-		q.Size = 12
+	if page.ReadOnly && q.Shop != "" {
+		return r, shoppingError("shop_changed")
 	}
-	if q.Size < 1 || q.Size > 30 || len(q.Query) > 200 || len(q.Category) > 160 {
-		return r, shoppingError("invalid_filter")
+	if page.ReadOnly && q.Cursor != "" {
+		return r, shoppingError("stale_cursor")
 	}
 	if q.Shop != "" && page.Shop.Ref != q.Shop {
 		known, found := s.stores[q.Shop]
@@ -181,6 +200,10 @@ func (s *shopping) paginate(page *shoppingPage, c catalog, q menuArgs, kind stri
 		matches = append(matches, item)
 	}
 	r.Loaded = len(matches)
+	if page.ReadOnly {
+		r.ReadOnly = true
+		r.Missing = append(r.Missing, "identity_unverified")
+	}
 	if missingCategory {
 		c.Complete = false
 		r.Missing = append(r.Missing, "category_unknown")
@@ -198,7 +221,9 @@ func (s *shopping) paginate(page *shoppingPage, c catalog, q menuArgs, kind stri
 	}
 	end := min(len(matches), start+q.Size)
 	r.Items = append(r.Items, matches[start:end]...)
-	if end < len(matches) {
+	if end < len(matches) && page.ReadOnly {
+		r.Missing = append(r.Missing, "narrow_filter")
+	} else if end < len(matches) {
 		r.Next = s.token("cursor", version, end)
 		r.Missing = append(r.Missing, "next_page")
 	}
@@ -232,13 +257,20 @@ func (s *shopping) disclose(p *shoppingPage, d *rawDish) {
 }
 
 func registerMenu(server *mcp.Server, s *shopping) {
-	addShoppingTool(server, s, "menu", "Filter the current shop's already rendered dishes. A cursor reads only the same loaded version, not the next network page. No navigation.", func(ctx context.Context, q menuArgs) (any, error) {
-		p, c, err := s.menuContext(ctx)
+	addShoppingTool(server, s, "menu", "Filter already rendered dishes without navigation. A cursor reads only the same loaded version. For read_only previews, filter by name/category; no item refs or cart actions. Coupon estimates are not checkout totals.", func(ctx context.Context, q menuArgs) (any, error) {
+		if err := q.normalize(); err != nil {
+			return nil, err
+		}
+		var c catalog
+		p, err := s.browse(ctx, browseRequest{menu: &c})
+		if err == nil && !p.ReadOnly {
+			p, c, err = s.verifiedMenu(p, c, nil)
+		}
 		if err != nil {
 			return nil, err
 		}
 		out, err := s.paginate(p, c, q, "menu")
-		if err == nil {
+		if err == nil && !p.ReadOnly {
 			for _, item := range out.Items {
 				s.disclose(p, c.find(item.Ref))
 			}

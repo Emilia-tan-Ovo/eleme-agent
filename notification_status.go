@@ -100,7 +100,7 @@ func registerNotificationStatus(server *mcp.Server, s *shopping) {
 		Description: "Check desktop runtime receipts (read-only). Supply order_ref to check this exact target. Never opens a browser, starts monitoring, changes thresholds or reveals the island. Configured is not running; dispatched means only that the system call returned successfully, never that a person saw it.",
 	}, func(_ context.Context, req *mcp.CallToolRequest, args notificationArgs) (*mcp.CallToolResult, any, error) {
 		if s.origin == "" {
-			return toolError(shoppingError("authorization_required")), nil, nil
+			return toolError(shoppingError("wrong_origin")), nil, nil
 		}
 		var key string
 		if req.Session == s.client {

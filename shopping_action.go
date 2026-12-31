@@ -68,8 +68,8 @@ func literal(v any) string {
 	return string(b)
 }
 
-func domReader(loc string, parts []section) string {
-	script := `if(location.origin+location.pathname!==` + literal(loc) + `) return null;` + jsCore + shoppingPageJS + `
+func domReader(loc, pageJS string, parts []section) string {
+	script := `if(location.origin+location.pathname!==` + literal(loc) + `) return null;` + jsCore + pageJS + `
 const details=[];`
 	for _, part := range parts {
 		script += "\ndetails.push((()=>{" + part.script + "\n})());"
@@ -101,7 +101,7 @@ func (cmd shoppingCommand) script(loc string) string {
 	}
 	return `(()=>{
  const probe=()=>{
- ` + domReader(loc, cmd.parts) + `
+ ` + domReader(loc, shoppingPageJS, cmd.parts) + `
  if(view.login_required!==false || proof.busy)return null;
  const el=(()=>{` + cmd.selectJS + `
  })();

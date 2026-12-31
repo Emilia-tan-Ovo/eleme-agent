@@ -108,12 +108,14 @@ function exactAction(el, title) {
       .every(key=>!elemeAttr(n,key)||elemeSquash(elemeAttr(n,key))===title));
 }
 
-const menu = one(document, '.menu,.goods-list,[aria-label="菜单"]');
-const footers = all(document, '.cart-bar,.cart-footer,.cart-bottom,[aria-label="购物车底栏"]');
-const footer = footers.length ? (footers.length===1 ? footers[0] : null) : one(document, 'footer');
-const drawer = one(document, '.cart-list,.cart-items,[aria-label="已选商品"],[aria-label="购物车明细"]');
+// A scoped navigation read needs account boundaries but not an address,
+// item identities, a cart snapshot, or the entire underlying menu.
+const menu = controlsOnly ? null : one(document, '.menu,.goods-list,[aria-label="菜单"]');
+const footers = controlsOnly ? [] : all(document, '.cart-bar,.cart-footer,.cart-bottom,[aria-label="购物车底栏"]');
+const footer = controlsOnly ? null : footers.length ? (footers.length===1 ? footers[0] : null) : one(document, 'footer');
+const drawer = controlsOnly ? null : one(document, '.cart-list,.cart-items,[aria-label="已选商品"],[aria-label="购物车明细"]');
 const cartRowSelector='li,.cart-item,.cart-line,[role=listitem]';
-const shop = one(document, '.shop-name,.restaurant-name,[aria-label="门店名称"]');
+const shop = controlsOnly ? null : one(document, '.shop-name,.restaurant-name,[aria-label="门店名称"]');
 const entry = all(footer, 'button,[role=button],.checkout,.checkout-btn,tiga-button')
   .filter(el => /^(去结算|结算|去下单)$/.test(elemeSquash(text(el))));
 const regions = {menu:menu ? 'partial' : 'unknown', footer:'unknown', drawer:'unknown'};
@@ -223,11 +225,11 @@ function identity(el, attr) {
   const value = elemeAttr(el,attr);
   return value.length <=128 ? value : '';
 }
-const address = one(document,'.delivery-address,[aria-label="当前收货地址"]');
+const address = controlsOnly ? null : one(document,'.delivery-address,[aria-label="当前收货地址"]');
 const account = one(document,'.current-account[data-account-id],[aria-label="当前账号"][data-account-id]');
 const merchant = shop && shop.closest('header[data-shop-id],.shop-header[data-shop-id],[data-shop-id].shop-name,[data-shop-id].restaurant-name');
 const alias = label(one(address,'.address-alias,.address-tag'));
-const mode = one(document,'[aria-selected=true].delivery-mode,.current-delivery-mode');
+const mode = controlsOnly ? null : one(document,'[aria-selected=true].delivery-mode,.current-delivery-mode');
 // Passive timestamp only. Never retain the event, input value or key.
 if (!window.__elemeShoppingActivity) {
   const touched={at:-1e9};
@@ -250,6 +252,6 @@ const proof = {
   rows:all(drawer,cartRowSelector).slice(0,100).map(row=>identity(row,'data-sku-id'))
 };
 const login = all(document,'.login-required,.captcha,[aria-label="登录验证"]').length>0;
-const view = {shop:{name:label(shop)},regions,cart:readCart(),delivery_mode:deliveryMode(label(mode)),
+const view = controlsOnly ? {login_required:login} : {shop:{name:label(shop)},regions,cart:readCart(),delivery_mode:deliveryMode(label(mode)),
   login_required:login ? true : proof.account ? false : null,
   address:{alias:/^(家|公司|学校|办公室|宿舍)$/.test(alias) ? alias : ''}};

@@ -25,8 +25,7 @@ type handoff struct {
 }
 
 // This gate is outside the account cache. Neither a failed read nor a
-// second client may lift it. Disabled and non-authorized legacy servers
-// do not participate in this gate.
+// second client may lift it. Legacy-only servers do not use this gate.
 func (s *shopping) allowed(name string, session *mcp.ServerSession) bool {
 	if s.control == "" {
 		return true
@@ -74,17 +73,27 @@ func legacyTool[A any](server *mcp.Server, s *shopping, tool *mcp.Tool, fn mcp.T
 // A legacy call on an enabled server may have no reliable quote (for
 // instance after a client switch). Show the window and lock it anyway,
 // but never signal that a matching checkout has been verified.
-func (s *shopping) uncheckedHandover(owner *mcp.ServerSession, kind string, err error) (*mcp.CallToolResult, any, error) {
+func (s *shopping) uncheckedHandover(ctx context.Context, owner *mcp.ServerSession, tracker *Tracker, d *dashboardLauncher, err error) (*mcp.CallToolResult, any, error) {
+	// A legacy checkout has no structured quote by design.
+	// Preserve its original review and tracking prompt, but never revive
+	// the prompt after a checked quote was lost or the client changed.
+	requested := false
+	message := "未核实当前订单和金额，请本人在独立浏览器中核对。"
+	if !s.checkedCheckout && (s.client == nil || s.client == owner) {
+		message = s.browser.addressWarning(tracker) + s.browser.noteWarning(ctx, tracker) + message
+		if err == nil {
+			requested = d.AskPayment() == nil
+		}
+	}
 	s.forget()
 	s.client = owner
 	s.control = "user"
-	message := "未核实当前订单和金额，请本人在独立浏览器中核对。"
 	if err != nil {
 		message = "未确认窗口已展示。" + message
 	}
 	return textToolResult(map[string]any{
-		"ok": true, "page_kind": kind, "message": message, "phase": "needs_input",
-		"window_shown": err == nil, "island_shown": false, "island_requested": false, "island_status": "unverified",
+		"ok": true, "page_kind": tracker.PageKind, "message": message, "phase": "needs_input",
+		"window_shown": err == nil, "island_shown": false, "island_requested": requested, "island_status": "unverified",
 		"control": "user", "payment": "unverified", "blockers": []string{"checkout_unverified"},
 	}), nil, nil
 }
@@ -166,6 +175,7 @@ func (s *shopping) resume(_ context.Context, a resumeArgs) (any, error) {
 		return map[string]any{"control": s.control, "payment": "unverified"}, nil
 	}
 	s.control = ""
+	s.checkedCheckout = false
 	s.handoff = nil
 	return map[string]any{"control": "assistant", "payment": "unverified"}, nil
 }

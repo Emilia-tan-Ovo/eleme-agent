@@ -25,6 +25,7 @@ type desktopReporter struct {
 	snapshot desktopReceipt
 	account  string
 	loginGap bool
+	strict   bool // once a full identity appears, never fall back to a tail
 	progress map[string]*desktopTarget
 
 	// Serialize publications; never hold a monitoring/alert lock for I/O.
@@ -34,7 +35,7 @@ type desktopReporter struct {
 }
 
 // A receipt is optional; the identity check is not. A failed IPC setup
-// must not quietly switch an opted-in desktop back to matching by tail.
+// must not quietly switch a verified desktop back to matching by tail.
 func (a *App) startReceipts(origin string) {
 	w := openLocalReceipts()
 	a.beginReceipts(origin, time.Now, w)
@@ -68,7 +69,7 @@ func (a *App) checkedWatch(t *Tracker) *Tracker {
 	login := t.LoginRequired || ob != nil && ob.login
 	if !t.Stale {
 		switched := ob != nil && ob.account != "" && ob.account != d.account
-		if d.account != "" && (login || switched) {
+		if (d.account != "" && (login || switched)) || (login && (a.watch.active || a.pending != nil)) {
 			// Preserve just the anonymous interruption timer on logout.
 			// A missing header during rendering is not a logout.
 			gap := login && (d.loginGap || a.watch.active && !a.sight.unpaid)
@@ -83,10 +84,24 @@ func (a *App) checkedWatch(t *Tracker) *Tracker {
 			d.account = ob.account
 		}
 	}
+	// A full identity permanently selects checked matching, even if its
+	// first timestamp is stale. A new full ID cannot complete or retry a
+	// legacy watch just because their tails happen to match.
+	if !d.strict && ob != nil && ob.key != "" {
+		d.strict = true
+		a.watch, a.pending, a.sight = orderWatch{}, nil, sightWatch{}
+	}
 	watch := d.observe(t)
 	watch.LoginRequired = login
 	if watch.Order != nil {
 		d.loginGap = false
+	} else if !d.strict && !login {
+		// Older pages supply only the original tracker. Preserve its
+		// notifications, never its contents in a per-order receipt.
+		if t.Order != nil && !t.Stale {
+			d.loginGap = false
+		}
+		return t
 	}
 	return watch
 }

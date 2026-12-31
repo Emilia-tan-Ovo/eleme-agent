@@ -26,6 +26,9 @@ type checkoutFields struct {
 
 type checkoutView struct {
 	nonDelivery     string
+	ReadOnly        bool         `json:"read_only,omitempty"`
+	DeliveryPrompt  string       `json:"delivery_prompt,omitempty"`
+	DeliveryNotice  string       `json:"delivery_notice,omitempty"`
 	Source          string       `json:"source"`
 	Captured        time.Time    `json:"captured_at"`
 	Navigation      string       `json:"navigation"`
@@ -127,6 +130,7 @@ func (r *checkoutView) matchCart(p, base *shoppingPage) {
 }
 
 func (s *shopping) checkBill(p *shoppingPage, f checkoutFields, expected string) *checkoutView {
+	s.checkedCheckout = true
 	r := &checkoutView{Source: "checkout", Captured: p.Captured, Navigation: "none",
 		Shop: p.Shop, Address: p.Address, Mode: p.Channel, Slot: f.Slot, Tableware: f.Tableware, Note: s.checkNote(p, f),
 		Bill: s.readBill(p.Shop.Ref, f.Ledger)}
@@ -204,11 +208,23 @@ func (s *shopping) checkout(ctx context.Context, a checkoutArgs) (any, error) {
 	}
 	var f checkoutFields
 	parts := []section{ledgerPart(&f)}
+	var preview *checkoutPreview
+	if a.Mode != "prepare" && a.Expected == "" {
+		parts = append(parts, section{previewFieldsJS + checkoutPreviewJS, &preview})
+	}
 	p, err := s.observe(ctx, parts...)
 	if err != nil {
 		return nil, err
 	}
+	if preview != nil && preview.Challenge {
+		s.forget()
+		return nil, shoppingError("human_confirmation_required")
+	}
 	if p.Kind == "checkout" {
+		if preview != nil && !p.bound && p.Shop.Ref == "" && f.Ledger.Total == nil && len(f.Ledger.Rows) == 0 {
+			s.checkedCheckout = true
+			return preview.view(p, s.cartConflict), nil
+		}
 		return s.checkBill(p, f, a.Expected), nil
 	}
 	if p.Kind == "login" {
@@ -261,5 +277,5 @@ func (s *shopping) checkout(ctx context.Context, a checkoutArgs) (any, error) {
 }
 
 func registerCheckout(server *mcp.Server, s *shopping) {
-	addShoppingTool(server, s, "checkout", "Inspect a rendered checkout (default); only explicit prepare + expected_cart_version may enter from a verified cart, once. Return integer fen, blockers, and a quote only for a balanced bill. Never submits, pays, or accepts extras.", s.checkout)
+	addShoppingTool(server, s, "checkout", "Inspect the current bill in integer fen. In a read_only H5 preview total_fen is the displayed amount due, never proof of payment or a verified quote. Only prepare + expected_cart_version may enter once from a verified cart. Never submits, pays, or accepts extras.", s.checkout)
 }

@@ -110,9 +110,13 @@ func (s *shopping) token(kind string, fields ...any) string {
 }
 
 func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage, error) {
+	return s.observePage(ctx, false, parts...)
+}
+
+func (s *shopping) observePage(ctx context.Context, controlsOnly bool, parts ...section) (*shoppingPage, error) {
 	// Only a balanced, freshly observed checkout can reaffirm its quote.
 	s.currentQuote = ""
-	r, err := s.read(ctx, parts...)
+	r, err := s.read(ctx, controlsOnly, parts...)
 	if err != nil {
 		s.forget()
 		return nil, err
@@ -133,6 +137,11 @@ func (s *shopping) observe(ctx context.Context, parts ...section) (*shoppingPage
 	}
 	if proof.Account != "" {
 		s.account = s.token("account", proof.Account)
+	}
+	// Footer navigation invalidates stale quotes and account state, but
+	// must not turn an intentionally omitted cart into a new baseline.
+	if controlsOnly {
+		return p, nil
 	}
 	if proof.Shop != "" && p.Shop.Name != "" {
 		p.Shop.Ref = s.token("shop", proof.Shop, p.Shop.Name)

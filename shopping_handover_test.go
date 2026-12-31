@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -233,6 +234,60 @@ func TestShoppingHandoverLegacy(t *testing.T) {
 	}
 	if b.eval(t, "spent+picks+writes") != "0" {
 		t.Fatal("unexpected submission")
+	}
+}
+
+func TestShoppingLegacyPaymentPrompt(t *testing.T) {
+	site, b := startFake(t, "--disable-crashpad-for-testing")
+	site.set(checkoutPath, checkoutFixture()+checkoutOptions)
+	site.set("/order-list/index", "<div>我的订单</div>")
+	b.mustOpen(t, site.url(checkoutPath))
+	b.raiseWindow = func(uint32, bool) bool { return true }
+	if _, err := b.prefs.SaveDefault(SavedAddress{ID: "addr_0123456789abcdef", Title: "另一地点"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.prefs.SaveOrderNote("不要香菜"); err != nil {
+		t.Fatal(err)
+	}
+	d := newDashboardLauncher(false)
+	d.disabled = false
+	var asks int
+	d.start = func(args []string) error {
+		_, auto, _, _ := parseDashboardFlags(args)
+		if slices.Contains(args, dashboardFlagPayment) && auto {
+			asks++
+		}
+		return nil
+	}
+	c := connectShoppingClient(t, newMCPServer(b, d))
+	out := c.call(t, "hand_over_payment", nil)
+	out.check(t, "control", "user")
+	out.check(t, "payment", "unverified")
+	msg, _ := out["message"].(string)
+	if asks != 1 || !strings.Contains(msg, "地址") || !strings.Contains(msg, "备注") {
+		t.Fatalf("missing original review prompt or warnings: %v", out)
+	}
+	out.check(t, "island_requested", true)
+	out.check(t, "island_shown", false)
+	c.call(t, "go_home", nil).check(t, "error.code", "user_in_control")
+	if b.eval(t, "spent+picks+writes") != "0" {
+		t.Fatal("changed checkout")
+	}
+	c.call(t, "open_orders", result{"user_paid": true}).check(t, "page_kind", "orders")
+	c.call(t, "resume", result{"user_returned": true}).check(t, "control", "assistant")
+	// The same client can use a read-only shopping tool on its next
+	// visit, without ever obtaining a structured checkout.
+	b.mustOpen(t, site.url(checkoutPath))
+	c.call(t, "status", nil)
+	c.call(t, "hand_over_payment", nil).check(t, "island_requested", true)
+	c.call(t, "resume", result{"user_returned": true})
+	// Losing an actual structured quote must not re-enable the prompt.
+	c.call(t, "checkout", nil).ref(t, "checkout_version")
+	b.eval(t, `document.querySelector('.current-account').remove()`)
+	c.call(t, "status", nil)
+	c.call(t, "hand_over_payment", nil).check(t, "island_requested", false)
+	if asks != 2 {
+		t.Fatalf("unexpected legacy payment prompts: %d", asks)
 	}
 }
 

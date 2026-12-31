@@ -241,8 +241,13 @@ func TestShoppingOfflineBoundary(t *testing.T) {
 	defer b.Close()
 	c := connectShopping(t, b)
 	c.call(t, "cart", nil).check(t, "error.code", "page_unavailable")
+	// The built-in H5 home uses the same browser as the original tools.
+	// No port in this temporary profile: every read must stop at attach.
 	b.homeURL = elemeURL
-	connectShopping(t, b).call(t, "cart", nil).check(t, "error.code", "authorization_required")
+	c = connectShopping(t, b)
+	for _, name := range []string{"menu", "cart", "promotions"} {
+		c.call(t, name, nil).check(t, "error.code", "page_unavailable")
+	}
 	if b.chrome != nil {
 		t.Fatal("read launched a browser")
 	}
@@ -250,5 +255,24 @@ func TestShoppingOfflineBoundary(t *testing.T) {
 	tools, err := connectShopping(t, b).ListTools(t.Context(), nil)
 	if err != nil || len(tools.Tools) != 21 {
 		t.Fatalf("legacy discovery: %v", err)
+	}
+}
+
+func TestShoppingOriginBoundary(t *testing.T) {
+	t.Setenv("ELEME_AGENT_SHOPPING", "")
+	b := fakeManager(newFakeSite(t), t.TempDir())
+	defer b.Close()
+	for _, home := range []string{
+		"http://h5.ele.me/", "https://h5.ele.me.example.org/",
+		"https://other@h5.ele.me/", "https://cashier.ele.me/",
+		"https://h5.ele.me:8443/", "https://tb.ele.me/", "http://192.0.2.2/",
+	} {
+		b.homeURL = home
+		c := connectShopping(t, b)
+		c.call(t, "cart", nil).check(t, "error.code", "wrong_origin")
+		c.call(t, "notification_status", nil).check(t, "error.code", "wrong_origin")
+	}
+	if b.chrome != nil {
+		t.Fatal("an unsupported origin launched a browser")
 	}
 }

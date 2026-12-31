@@ -50,14 +50,25 @@ type priceBasis struct {
 	QuoteRef string
 }
 
-func (s *shopping) offers(ctx context.Context, withAddons bool) (offerPage, catalog, error) {
+type addonArgs struct {
+	menuArgs
+	Offset int `json:"offset,omitempty" jsonschema:"For read_only H5 use next_offset with the same filter. Re-read from zero after page changes."`
+}
+
+// A position in a rendered list is never an item ID or a verified cursor.
+type addonWindow struct {
+	Loaded int
+	Filter string
+}
+
+func (s *shopping) offers(ctx context.Context, q *addonArgs) (offerPage, catalog, error) {
 	var panel offerPanelView
 	var list catalog
-	parts := []section{{offersJS, &panel}}
-	if withAddons {
-		parts = append(parts, section{menuJS + "return readMenu(addons);", &list})
+	req := browseRequest{deals: &panel, addons: q}
+	if q != nil {
+		req.menu = &list
 	}
-	page, err := s.observe(ctx, parts...)
+	page, err := s.browse(ctx, req)
 	if err != nil {
 		return offerPage{}, list, err
 	}
@@ -90,6 +101,9 @@ func (s *shopping) offers(ctx context.Context, withAddons bool) (offerPage, cata
 	// The page may omit eligible subtotals, stacking rules or time limits.
 	// Missing conditions are not inferred from a matching sticker price.
 	out.Missing = append(out.Missing, "eligibility_or_expiry_unverified")
+	if page.ReadOnly {
+		return out, list, nil
+	}
 	if !page.bound {
 		return out, catalog{}, nil
 	}
@@ -120,27 +134,47 @@ func (s *shopping) offers(ctx context.Context, withAddons bool) (offerPage, cata
 
 func registerOffers(server *mcp.Server, s *shopping) {
 	addShoppingTool(server, s, "promotions", "Read visible offer evidence for the current cart. Keep pickup, delivery, storefront labels and already selected vouchers distinct. Never claim or combine offers.", func(ctx context.Context, _ emptyArgs) (any, error) {
-		out, _, err := s.offers(ctx, false)
+		out, _, err := s.offers(ctx, nil)
 		return out, err
 	})
-	addShoppingTool(server, s, "addons", "Read an already open add-on list by category, query or cursor. No automatic loading, one-click suggestions or cart changes.", func(ctx context.Context, q menuArgs) (any, error) {
-		out, list, err := s.offers(ctx, true)
+	addShoppingTool(server, s, "addons", "Read only the already open add-on panel. Prefer query and page_size. Continue read_only H5 pages with next_offset as offset, verified lists with cursor. No auto-loading, suggestions or cart changes.", func(ctx context.Context, q addonArgs) (any, error) {
+		if q.Offset < 0 || q.Offset >= 600 || q.Offset != 0 && q.Cursor != "" {
+			return nil, shoppingError("invalid_offset")
+		}
+		if err := q.normalize(); err != nil {
+			return nil, err
+		}
+		out, list, err := s.offers(ctx, &q)
 		if err != nil {
 			return nil, err
 		}
-		r, err := s.paginate(out.shoppingPage, list, q, "addons")
+		if q.Offset != 0 && (!out.ReadOnly || list.Window == nil || q.Offset >= list.Window.Loaded) {
+			return nil, shoppingError("invalid_offset")
+		}
+		r, err := s.paginate(out.shoppingPage, list, q.menuArgs, "addons")
 		if err != nil {
 			return nil, err
 		}
-		for _, item := range r.Items {
-			s.disclose(out.shoppingPage, list.find(item.Ref))
+		var filter string
+		var next int
+		if r.ReadOnly && list.Window != nil {
+			r.Loaded, filter = list.Window.Loaded, list.Window.Filter
+			if q.Offset+q.Size < r.Loaded {
+				next = q.Offset + q.Size
+			}
+		} else if !r.ReadOnly {
+			for _, item := range r.Items {
+				s.disclose(out.shoppingPage, list.find(item.Ref))
+			}
 		}
 		return struct {
 			menuPage
+			Filter        string   `json:"active_filter,omitempty"`
+			NextOffset    int      `json:"next_offset,omitempty"`
 			Offers        []offer  `json:"offers"`
 			Quote         string   `json:"quote_ref,omitempty"`
 			OfferCoverage string   `json:"offer_coverage"`
 			OfferMissing  []string `json:"offer_missing"`
-		}{r, out.Offers, out.QuoteRef, out.Coverage, out.Missing}, nil
+		}{r, filter, next, out.Offers, out.QuoteRef, out.Coverage, out.Missing}, nil
 	})
 }

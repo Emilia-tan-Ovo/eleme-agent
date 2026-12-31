@@ -194,7 +194,7 @@ func (s *shopping) sampleOrder(ctx context.Context, ref string, within int) *str
 // legacy last-four display string. Losing the target ends this call.
 func (s *shopping) trackExact(ctx context.Context, req *mcp.CallToolRequest, ref string, within int, limit time.Duration, progress func()) (*mcp.CallToolResult, any, error) {
 	if s.origin == "" {
-		return toolError(shoppingError("authorization_required")), nil, nil
+		return toolError(shoppingError("shopping_unavailable")), nil, nil
 	}
 	if within < 0 || within > 5000 {
 		return toolError(shoppingError("invalid_alert_distance")), nil, nil

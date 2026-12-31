@@ -59,7 +59,7 @@ type BrowserManager struct {
 	prefs       *PreferencesStore
 	processLock *flock.Flock
 
-	// Configured once, on the opted-in desktop only.
+	// Configured once, on the desktop with shopping tools enabled.
 	receiptReader *desktopReader
 
 	dialogs dialogState
@@ -262,8 +262,8 @@ function elemeIsSensitiveInput(node){
   }
   return ELEME_SENSITIVE_TEXT.test(elemeSquash(text.join(' '))) || ELEME_SENSITIVE_ATTR.test(attrs.join(' '));
 }
-function elemeDeepText(node, out){
-  if(!node) return;
+function elemeDeepText(node, out, omit){
+  if(!node || (omit && omit.has(node))) return;
   if(node.nodeType === 3){ var s = elemeClean(node.nodeValue); if(s) out.push(s); return; }
   if(node.nodeType !== 1 && node.nodeType !== 11) return;
   if(node.nodeType === 1){
@@ -279,8 +279,8 @@ function elemeDeepText(node, out){
     }
     if(tag === 'SLOT'){
       var assigned = typeof node.assignedNodes === 'function' ? node.assignedNodes({flatten:true}) : [];
-      if(assigned.length){ for(var a=0;a<assigned.length;a++) elemeDeepText(assigned[a], out); }
-      else { for(var b=0;b<node.childNodes.length;b++) elemeDeepText(node.childNodes[b], out); }
+      if(assigned.length){ for(var a=0;a<assigned.length;a++) elemeDeepText(assigned[a], out, omit); }
+      else { for(var b=0;b<node.childNodes.length;b++) elemeDeepText(node.childNodes[b], out, omit); }
       return;
     }
     var cs = elemeStyle(node);
@@ -289,12 +289,12 @@ function elemeDeepText(node, out){
       var r = node.getBoundingClientRect();
       if(r.width <= 0 || r.height <= 0) return;
     }
-    if(node.shadowRoot){ elemeDeepText(node.shadowRoot, out); return; }
+    if(node.shadowRoot){ elemeDeepText(node.shadowRoot, out, omit); return; }
   }
-  for(var i=0;i<node.childNodes.length;i++) elemeDeepText(node.childNodes[i], out);
+  for(var i=0;i<node.childNodes.length;i++) elemeDeepText(node.childNodes[i], out, omit);
 }
-function elemeTextOf(node){
-  var out=[]; elemeDeepText(node,out); return out.join('\n');
+function elemeTextOf(node, omit){
+  var out=[]; elemeDeepText(node,out,omit); return out.join('\n');
 }
 function elemeAll(root, out){
   if(!root) return;
@@ -608,48 +608,67 @@ type ElementRef struct {
 
 // PageView is the agent-facing observation of the rendered Ele.me page.
 type PageView struct {
-	URL         string       `json:"url"`
-	Title       string       `json:"title"`
-	PageKind    string       `json:"page_kind"`
-	PageLabel   string       `json:"page_label"`
-	LoginNeeded bool         `json:"login_needed"`
-	Text        string       `json:"text"`
-	Interactive []ElementRef `json:"interactive"`
-	Notice      string       `json:"notice,omitempty"`
+	Scope             string       `json:"scope,omitempty"`
+	URL               string       `json:"url"`
+	Title             string       `json:"title"`
+	PageKind          string       `json:"page_kind"`
+	PageLabel         string       `json:"page_label"`
+	LoginNeeded       bool         `json:"login_needed"`
+	Text              string       `json:"text"`
+	Interactive       []ElementRef `json:"interactive"`
+	NextElementOffset int          `json:"next_element_offset,omitempty"`
+	ElementsTruncated bool         `json:"elements_truncated,omitempty"`
+	Notice            string       `json:"notice,omitempty"`
 }
 
-const observeJS = `(function(){` + jsCore + `
+// Keep absolute refs within the existing e1…e9999 grammar. A continuation
+// re-reads this document; it never scrolls or loads another network page.
+const maxElementNumber = 9999
+
+const observeJS = `(function(offset,limit){` + jsCore + `
   if(!document.body) return JSON.stringify({url:location.href,title:document.title,text:'',items:[]});
   var all=[]; elemeAll(document,all);
+  // A custom editor stores its value in ordinary text nodes. Exclude its
+  // subtree from this observation, not from the click guard's own reading.
+  var privateEditors=new Set();
   for(var c=0;c<all.length;c++){
     if(all[c].hasAttribute && all[c].hasAttribute('data-eleme-ref')){
-      try{ all[c].removeAttribute('data-eleme-ref'); }catch(e){}
+      try{ all[c].removeAttribute('data-eleme-ref'); all[c].removeAttribute('data-eleme-cart-label'); }catch(e){}
     }
+    var field=all[c];
+    if(field.tagName!=='INPUT' && field.tagName!=='TEXTAREA' &&
+       (field.isContentEditable || field.tagName==='TIGA-INPUT' || /^(textbox|searchbox)$/i.test(elemeAttr(field,'role'))) &&
+       elemeIsSensitiveInput(field)) privateEditors.add(field);
   }
-  var refs=[], seen=[], seenSemantic=[];
+  var refs=[], seen=new Set(), seenSemantic=new Set(), more=false;
   function mark(el, role, label){
-    if(!el || refs.length>=150 || !elemeVisible(el)) return;
-    if(seen.indexOf(el)>=0) return;
+    if(!el || seen.has(el) || !elemeVisible(el)) return;
+    if(privateEditors.size){
+      for(var up=el;up;up=elemeParent(up)) if(privateEditors.has(up)) return;
+    }
     label=elemeHidePhones(elemeClean(label));
     if(!label) return;
+    seen.add(el);
+    if(seen.size<=offset) return;
+    if(refs.length>=limit){ more=true; return; }
     if(label.length>90) label=label.slice(0,90)+'…';
     var tag=el.tagName || '';
-    var ref='e'+(refs.length+1);
+    var ref='e'+seen.size;
     var aria=el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title') || '');
-    seen.push(el); refs.push({ref:ref,role:role,label:label,tag:tag.toLowerCase(),hint:elemeHidePhones(elemeClean(aria)).slice(0,60)});
+    refs.push({ref:ref,role:role,label:label,tag:tag.toLowerCase(),hint:elemeHidePhones(elemeClean(aria)).slice(0,60)});
     try{ el.setAttribute('data-eleme-ref',ref); }catch(e){}
   }
   function alreadyCovered(el){
     var cur=el;
     while(cur){
-      if(seenSemantic.indexOf(cur)>=0) return true;
+      if(seenSemantic.has(cur)) return true;
       if(cur.parentElement) cur=cur.parentElement;
       else { var root=cur.getRootNode && cur.getRootNode(); cur=(root && root.host) ? root.host : null; }
     }
     return false;
   }
   var semanticRoles={button:1,link:1,tab:1,menuitem:1,option:1,checkbox:1,radio:1,switch:1,combobox:1,textbox:1,searchbox:1,spinbutton:1};
-  for(var i=0;i<all.length;i++){
+  for(var i=0;i<all.length && !more;i++){
     var el=all[i]; if(!elemeVisible(el)) continue;
     var tag=el.tagName || ''; var role='';
     if(tag==='TIGA-INPUT' || tag==='INPUT' || tag==='TEXTAREA') role='textbox';
@@ -681,14 +700,14 @@ const observeJS = `(function(){` + jsCore + `
       if(inputType==='password') label='[密码输入框已隐藏]';
       else label=el.getAttribute('placeholder') || (inner && inner.getAttribute('placeholder')) || el.getAttribute('aria-label') || '输入框';
     } else {
-      label=elemeTextOf(el);
+      label=elemeTextOf(el,privateEditors);
       if(!label) label=el.getAttribute('aria-label') || el.getAttribute('title') || '';
     }
-    var before=refs.length;
     mark(el,role,label);
-    if(refs.length>before) seenSemantic.push(el);
+    // Earlier pages must still suppress duplicate labels inside a button.
+    if(seen.has(el)) seenSemantic.add(el);
   }
-  for(var j=0;j<all.length && refs.length<150;j++){
+  for(var j=0;j<all.length && !more;j++){
     var e=all[j]; if(!elemeVisible(e)) continue;
     var direct='';
     if(e.childNodes){ for(var k=0;k<e.childNodes.length;k++){ var n=e.childNodes[k]; if(n.nodeType===3) direct+=n.nodeValue+' '; } }
@@ -696,15 +715,15 @@ const observeJS = `(function(){` + jsCore + `
     if(alreadyCovered(e)) continue;
     var tagName=e.tagName || '';
     if(tagName==='HTML' || tagName==='BODY' || tagName==='OPTION') continue;
-    var label=elemeClean(elemeTextOf(e));
+    var label=elemeClean(elemeTextOf(e,privateEditors));
     if(!label || label.length>55) continue;
     var clicky=/(plus|add|minus|reduce|stepper|increase|decrease|cart|buy|checkout|settle|pay|submit|btn|button|tab|switch|close|back|search|spec|sku|option|select|delete|clear|edit|save)/i.test(String(e.className || '')+' '+String(e.id || ''));
     if(/^[¥￥$]|^[\d.%分秒]+$/.test(label) && !clicky) continue;
     if((label==='+' || label==='-') && !clicky) continue;
     mark(e, clicky ? 'control' : 'text', label);
   }
-  for(var q=0;q<all.length && refs.length<150;q++){
-    var icon=all[q]; if(seen.indexOf(icon)>=0 || !elemeVisible(icon)) continue;
+  for(var q=0;q<all.length && !more;q++){
+    var icon=all[q]; if(seen.has(icon) || !elemeVisible(icon)) continue;
     var meta=String(icon.className || '')+' '+String(icon.id || '')+' '+String(icon.getAttribute('aria-label') || '')+' '+String(icon.getAttribute('title') || '');
     if(!/(add|plus|minus|reduce|stepper|increase|decrease|cart|buy|checkout|settle|pay|button|btn|tab|switch|close|back|search|spec|sku|option|select|delete|clear|edit|save)/i.test(meta)) continue;
     var rr=icon.getBoundingClientRect(); if(rr.width>180 || rr.height>110) continue;
@@ -715,18 +734,30 @@ const observeJS = `(function(){` + jsCore + `
     var ll=alt || ('[控件:'+(classHint || 'icon')+']');
     mark(icon,'control',ll);
   }
-  var text=elemeHidePhones(elemeTextOf(document.body)); if(text.length>22000) text=text.slice(0,22000)+'\n…';
-  return JSON.stringify({url:location.href,title:elemeHidePhones(elemeClean(document.title)),text:text,items:refs});
-})()`
+  var text=elemeHidePhones(elemeTextOf(document.body,privateEditors)); if(text.length>22000) text=text.slice(0,22000)+'\n…';
+  return JSON.stringify({url:location.href,title:elemeHidePhones(elemeClean(document.title)),text:text,items:refs,more:more});
+})`
 
 // Observe reads rendered text plus a bounded list of visible controls. It is
-// read-only. Refs stay attached to DOM nodes until the page rerenders.
+// read-only. Use refs only until the next observation or page update.
 func (b *BrowserManager) Observe(ctx context.Context, maxText, maxElements int) (*PageView, error) {
+	return b.observeRange(ctx, maxText, maxElements, 0)
+}
+
+func (b *BrowserManager) observeRange(ctx context.Context, maxText, maxElements, offset int) (*PageView, error) {
+	if offset < 0 || offset >= maxElementNumber {
+		return nil, &ActionError{Code: "invalid_offset", Message: "请使用上次观察返回的 next_element_offset；从头观察请传 0。"}
+	}
+	if maxElements <= 0 {
+		maxElements = 120
+	}
+	maxElements = min(maxElements, 1000, maxElementNumber-offset)
 	if err := b.ensure(ctx); err != nil {
 		return nil, err
 	}
 	var encoded string
-	if err := b.run(ctx, chromedp.Evaluate(observeJS, &encoded)); err != nil {
+	script := fmt.Sprintf("%s(%d,%d)", observeJS, offset, maxElements)
+	if err := b.run(ctx, chromedp.Evaluate(script, &encoded)); err != nil {
 		return nil, err
 	}
 	var raw struct {
@@ -734,6 +765,7 @@ func (b *BrowserManager) Observe(ctx context.Context, maxText, maxElements int) 
 		Title string       `json:"title"`
 		Text  string       `json:"text"`
 		Items []ElementRef `json:"items"`
+		More  bool         `json:"more"`
 	}
 	if err := json.Unmarshal([]byte(encoded), &raw); err != nil {
 		return nil, fmt.Errorf("解析页面观察结果失败: %w", err)
@@ -754,16 +786,21 @@ func (b *BrowserManager) Observe(ctx context.Context, maxText, maxElements int) 
 		maxText = 24000
 	}
 	view.Text = truncateRunes(raw.Text, maxText)
-	if maxElements <= 0 {
-		maxElements = 120
+	if raw.More {
+		next := offset + len(raw.Items)
+		if next < maxElementNumber {
+			view.NextElementOffset = next
+		} else {
+			view.ElementsTruncated = true
+		}
 	}
-	if maxElements > len(view.Interactive) {
-		maxElements = len(view.Interactive)
-	}
-	view.Interactive = view.Interactive[:maxElements]
 	switch {
 	case kind == "login":
 		view.Notice = "LOGIN REQUIRED：请让用户在弹出的独立浏览器窗口中手动登录。Agent 不得代填账号、验证码、支付密码或绕过登录。"
+	case view.ElementsTruncated:
+		view.Notice = "已达控件编号上限；未列出全部控件。不要猜测引用。"
+	case offset > 0 && len(view.Interactive) == 0:
+		view.Notice = "该位置没有更多控件。页面可能已变化，请从头观察。"
 	case len(view.Interactive) == 0:
 		view.Notice = "页面未发现可操作控件，可能仍在加载；请稍后重新观察。"
 	}

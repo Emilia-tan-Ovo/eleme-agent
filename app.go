@@ -673,7 +673,7 @@ func (a *App) alertWhile(ctx context.Context, tracker *Tracker) {
 		defer func() { original.AlertProblem = tracker.AlertProblem }()
 		// A failed dispatch is not permission to retry its contents
 		// against another account, order or unverifiable screen.
-		if p := a.pending; p != nil && !p.blind {
+		if p := a.pending; a.receipts.strict && p != nil && !p.blind {
 			if tracker.Order == nil {
 				// Keep the failed attempt, but wait for fresh proof to retry.
 				tracker.AlertProblem = alertProblem
@@ -719,7 +719,7 @@ func (a *App) alertWhile(ctx context.Context, tracker *Tracker) {
 	}
 	a.revealIsland()
 	if err := a.dispatch(news); err != nil {
-		if a.receipts != nil && event == eventNear {
+		if a.receipts != nil && a.receipts.strict && event == eventNear {
 			// Re-evaluate the current distance and threshold, never
 			// replay the old message when the map disappears.
 			a.watch.near = false
